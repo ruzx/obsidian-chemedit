@@ -4,6 +4,61 @@
 
 ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by **Ketcher** and **SmilesDrawer**, it allows you to natively draw reactions, edit `.mol` files, preview ChemDraw (`.cdxml`) files directly inside your vault, and keep simple electronic lab notebooks (ELNs).
 
+![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
+
+*Demo data: Sitdikov et al., Chem. Commun. 2025, 61, 16946 (Co-electrocatalysed C–H acyloxylation).*
+
+### What's new in 1.6.0
+
+![ChemEdit 1.6 demo](docs/chemedit-1.6-demo.gif)
+
+*Demo data: the published co-acyloxylation route (Sitdikov et al., Chem. Commun. 2025, 61, 16946), shown in a mock-Obsidian test vault.*
+
+| | |
+|---|---|
+| ![Lab overview](docs/screenshots/lab-overview.png)<br>Lab overview: KPIs and recent experiments | ![What ChemEdit can do](docs/screenshots/feature-overview.png)<br>"What ChemEdit can do" feature overview |
+| ![Find in vault](docs/screenshots/find-in-vault.png)<br>Find in vault: substructure search on the Overview | ![Status board](docs/screenshots/status-board.png)<br>Status board: drag experiments between columns |
+| ![Synthesis plan](docs/screenshots/synthesis-plan.png)<br>Synthesis plan mind map linked to the notes | ![ACS structures](docs/screenshots/acs-structures.png)<br>ELN note with scheme at ChemDraw ACS size |
+| ![Report a problem](docs/screenshots/report-problem.png)<br>Report a problem or suggestion | |
+
+- **Same lab as ChemEdit Universal**: the separate dashboards (ELN, inventory, orders, equipment, protocols, library, gallery, characterisation) are replaced by one *ChemEdit Lab* workspace with a sidebar: Overview · Experiments · Synthesis map · Compounds · Analytics · Gallery · Inventory · Orders · Equipment · Protocols · Calculators. Your existing notes and folders are read as before; the old commands and ribbon icon open the matching lab page.
+- **Same synthesis plans and maps as Universal**: ```` ```synthesis-plan ```` mind maps with cleaner connectors, text-note nodes, renamable structures (`SMILES|Name`), conditions on arrows (`-[NiBr₂·glyme, Mn]->`), groups, skins and SVG/PNG/CDXML export. Existing blocks keep working. Structures you add or edit there open in Ketcher.
+- **ChemDraw ACS 1996 sizing**: structures are drawn at a fixed scale (24 px per bond, 15 px atom labels, 1 px lines) instead of being stretched to the note width, so small molecules stay small and every renderer (SMILES, Molfile, CDXML, KET, ELN schemes) matches. The width/height settings now act as a size multiplier.
+- **Status board**: drag experiment cards between Planned / Running / Work-up / Purification / Completed (or click a status) in the lab, or embed it with an ```` ```eln-board ```` block; the note's status is updated for you.
+- **Find in vault (Overview)**: paste a SMILES or draw a fragment on the Overview page to list every note that contains it (experiments, compounds, structure blocks, structure files).
+- **"What ChemEdit can do"**: a feature overview on the Overview page; click a tile to open the feature or insert an example.
+- **Report a problem**: a button in the lab sidebar opens a short form (bug or suggestion) that prepares a GitHub issue with system info, or copies the text.
+- **Attachments & inbox, photo to experiment, SI draft**: now also in the Ketcher version, as in Universal.
+- Faster ELN notes (OpenChemLib resources are registered once, no more 5 s "Calculating…"), better NMR shifts for 8-aminoquinoline amides.
+
+### What's new in 1.5.0
+
+- **Offline NMR prediction**: a new ```` ```chem-nmr ```` block predicts ¹H and ¹³C NMR without any web service.
+  - **Accuracy**: shifts come from additive increments (Pretsch, Grant–Paul, Pascual–Meier–Simon). Expect roughly ±0.2 ppm for ¹H and ±3–5 ppm for ¹³C.
+  - **Spectrum**: first-order multiplets at 300–600 MHz, with the solvent peak marked. Drag across the spectrum to zoom and double-click to reset.
+  - **Highlighting**: hovering a peak, a table row or an atom highlights the matching items in the other two. The **#** button shows atom numbers.
+  - **Text for the SI**: an ACS-style line, e.g. “¹H NMR (400 MHz, CDCl₃) δ 4.12 (q, J = 7.1 Hz, 2H) …”, with **Copy** and **Insert below**. The ⋯ menu adds a CSV peak list, a PNG copy and an SVG file.
+  - **Options**: `smiles:` (or `mol: |` with an indented molfile), `nucleus: 1H | 13C | both`, `mhz:`, `solvent:` (CDCl3, DMSO-d6, CD3OD, C6D6, acetone-d6, CD3CN, D2O), `range: 0-9` and `name:`. The MHz and solvent pickers save their choice back into the block.
+  - **Ways to add it**:
+    - The **Insert NMR prediction** command uses the selected SMILES, or opens Ketcher so you can draw one.
+    - Right-clicking a structure offers **Copy predicted NMR (offline)**.
+    - Other plugins can call `api.data.predictNmr(smiles)`.
+  - **Input handling**: for reaction SMILES the product side is predicted. For salts or mixtures the largest fragment is used.
+- **Offline 3D viewer**: right-click a structure and choose **View in 3D (offline)**, or use the command **View selected SMILES in 3D**. Real 3D coordinates are generated with OpenChemLib's conformer generator and cleaned up with MMFF94s+, so SMILES such as cholesterol no longer stay planar.
+  - Drag to rotate, scroll to zoom. Hydrogens, element labels and auto-rotate can be toggled.
+  - **Copy 3D molfile**, **Save as .sdf** (next to the current note) and **Copy PNG**.
+  - Large molecules take a few seconds; a status line is shown while the conformer is generated.
+- **High-resolution images**: right-click a structure and choose **Copy image as PNG** (2×, 4×, 6× or 8×; set under *Settings → Rendering → PNG export resolution*, default 4× ≈ 300 dpi) or **Copy image as SVG**. Both are black on white, ready for documents and slides.
+- **Dark mode / PDF**: MOL, CDXML, RXN and other Ketcher-rendered previews are theme-aware. Black bonds and labels follow the text colour, and the white page background is removed, so they read on dark themes and print black in PDF exports. Heteroatom colours are kept.
+- **Save as SDF / RDF / CML** now uses Ketcher's real writers. Previously these files contained MOL data.
+- The **Recognize (image → structure)** button is hidden. It needs Ketcher's online Imago service, which the offline build does not include, so it did nothing.
+
+### What's new in 1.4.4
+
+- **SmilesDrawer 2.4**: SMILES and reaction SMILES now render with smiles-drawer 2.4.x (TypeScript/ESM rewrite). Reaction previews were broken with the 2.x reaction drawer and are fixed. Invalid SMILES now show an error card instead of an empty box.
+- **Bug fixes**: the ACS/RSC/Wiley drawing style is now applied to headless previews. A missing import crashed yield editing in `matrix-eln`. Inline ELN edits could overwrite a whole reactant list, and pressing Escape still saved the value. Status badges in `chem-db` tables were empty. The ▲/▼ buttons in the Navigator layout editor were always disabled. Toggling ribbon settings added duplicate "Draw" icons. Exporting to CDXML could fail before Ketcher had started.
+- **Obsidian review compliance**: no `innerHTML`/`outerHTML` (SVG is parsed with `DOMParser`, HTML goes through `sanitizeHTMLToDom`), no `element.style.x = …` (it uses `setCssStyles` or CSS classes), no runtime `<style>` injection, no `confirm()`, settings headings use `setHeading()`, command names no longer repeat the plugin name, `moment` is imported from `obsidian`, the Vault API is used instead of `vault.adapter`, and timers use `window.*`. `minAppVersion` is now 1.7.2, because `revealLeaf` is awaited.
+
 ### Quick Demo
 
 
@@ -16,37 +71,6 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 <img width="800" alt="ELNquckdemo-ezgif com-optimize" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
 
 📝 Release Notes
-
-**⚡ (1.4.3)**
-- **Whiteboards support:** Integration with **Obsidian Canvas** and **Excalidraw** . Draw, resize, and double-click to edit molecules directly on the board.
-- **Canvas Tools:** A new floating toolbar lets you instantly extract MW/Formula/IUPAC names, copy SMILES, or search PubChem for any selected structure.
-- **LIMS Dashboards:** Added Inventory, Equipment, Orders, and Protocols.
-- **Domain-Specific ELNs helping tables:** Introducing interactive calculators for Biology (`bio-eln` helper), Analytical QC (`analytical-eln`), Polymer (`polymer-eln`) and Organic. 
-- **Green Metrics & Auto-Writer:**  generation of experimental paragraphs, E-factors, and Process Mass Intensities.
-
-Canvas support demo:
-
-<img width="800" height="540" alt="Chemedit_canvas_" src="https://github.com/user-attachments/assets/1bf8a0a5-a0cd-43c0-a85a-ecfda54663bc" />
-
-
-
-**⚡ (1.4.2)**
-- **New LIMS Dashboards:** Full-screen, interconnected hubs for ELN experiments.
-- **Settings UI:** Settings are now neatly grouped in collapsible accordions with granular toggles to hide unused dashboards.
-- **Web Sharing:** Instantly generate shareable web links ELN reactions.
-
-
-ELN Dashboard demo:
-
-<img width="400" alt="ELN_dashboard" src="https://github.com/user-attachments/assets/e33be377-f5d6-4893-b7c6-0444c5bfbcd6" />
-
-  
-
-- **⚡ (1.3.8-1.4.1)**
-- **Glyph Bug Fixed:** Fixed an issue where atoms would visually mutate when rendering .cdxml (e.g., Nitrogen rendering as Carbon) when multiple files are embedded in the same note (thanks @poeticmedic!).
-- **Modular Core:** You can now **disable features you don't use** (like ELN, Pathways, or Context Menus) in Advanced Settings.
-- **Chem Navigator side-panel:** ELN Projects, Library, Inventory, and  Structure Search.
-
 
 ### 🚀 What's New in ChemEdit 1.3.5-1.3.7
 

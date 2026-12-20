@@ -1,11 +1,12 @@
 {
   "name": "obsidian-chemedit",
-  "version": "1.4.3",
+  "version": "1.6.0",
   "description": "Draw, edit, and preview chemical structures and reactions (SMILES, MOL:.mol, Chemdraw:.cdxml) using Ketcher.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production && node clean-css.mjs"
+    "build": "node esbuild.config.mjs production && node clean-css.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.check.json"
   },
   "keywords": [],
   "author": "Ruzal",
@@ -17,7 +18,7 @@
     "openchemlib": "^9.25.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "smiles-drawer": "^2.1.8"
+    "smiles-drawer": "^2.4.2"
   },
   "devDependencies": {
     "@codemirror/state": "6.5.0",

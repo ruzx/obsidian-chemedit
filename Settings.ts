@@ -1,6 +1,8 @@
 // Settings.ts
-import { App, PluginSettingTab, Setting, Notice } from 'obsidian';
+import { App, Modal, PluginSettingTab, Setting, Notice } from 'obsidian';
 import type ChemEditPlugin from './main';
+import { setHtml } from './utils';
+import { openFeedback } from './universal/plugin/feedback';
 
 export interface ChemEditSettings {
     enableEln: boolean;
@@ -11,17 +13,21 @@ export interface ChemEditSettings {
     enableExcalidrawBridge: boolean;
     enableCanvasBridge: boolean;
 
-    enableElnDashboard: boolean;
-    enableInventoryDashboard: boolean;
-    enableOrdersDashboard: boolean;
-    enableEquipmentDashboard: boolean;
-    enableProtocolsDashboard: boolean;
-    enableLibraryDashboard: boolean;
-    enableGalleryDashboard: boolean;
-    enableCharacterizationDashboard: boolean;
+    /** Lab workspace (shared with the Universal version) */
+    userName: string;
+    labFolders: Record<string, string>;
+    charMetrics: string;
+    photoMaxPx: number;
+    elnTemplate: 'classic' | 'electro' | 'legacy';
+    plan: { skin: string; edges: string; density: string; formula: string; layout: string };
+    lastSystem?: { phase: string; a: string; b: string; ratio: string; additive: string };
+    elnDirMigrated?: boolean;
 
     width: number; height: number; inlineWidth: number; inlineHeight: number;
-    useSvgSmiles: boolean; useAcsSettings: boolean;
+    useSvgSmiles: boolean; 
+    pngScale: number;
+    drawingStyle: string; // <-- NEW: Replaces useAcsSettings
+    forceSmilesDrawerForAll: boolean; 
     lightTheme: string; darkTheme: string;
     
     inlineSmilesPrefix: string; inlineMolPrefix: string;
@@ -50,14 +56,14 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
     enableEln: true, enableNavigator: true, enablePathways: true, enableContextMenu: true, 
     enableScripting: false, enableExcalidrawBridge: true, enableCanvasBridge: true,
     
-    enableElnDashboard: true, enableInventoryDashboard: true, enableOrdersDashboard: true, enableEquipmentDashboard: true,
-    enableProtocolsDashboard: true, enableLibraryDashboard: true, enableGalleryDashboard: true, enableCharacterizationDashboard: true,
+    userName: "", labFolders: {}, charMetrics: "hnmr, cnmr, hrms, ir, mp", photoMaxPx: 1600, elnTemplate: "classic",
+    plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 
     width: 300, height: 300, inlineWidth: 150, inlineHeight: 150, 
     lightTheme: 'light', darkTheme: 'dark',
     inlineSmilesPrefix: '$smiles=', inlineMolPrefix: '$mol=', 
     smartPasteSmiles: false, smartPasteMol: false,
-    useSvgSmiles: true, useAcsSettings: false, mediaSavePath: "Assets/", 
+    useSvgSmiles: true, pngScale: 4, drawingStyle: 'acs1996', forceSmilesDrawerForAll: false, mediaSavePath: "Assets/", 
     
     showMediaRibbonIcons: false, showElnRibbonIcon: true, showDashboardRibbonIcon: true, showNavigatorRibbonIcon: false, 
     
@@ -85,78 +91,93 @@ export class ChemEditSettingTab extends PluginSettingTab {
     }
 
     private createAccordion(container: HTMLElement, title: string, icon: string, open: boolean = false) {
-        const details = container.createEl('details', { attr: { style: 'margin-bottom: 15px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary-alt);' } });
+        const details = container.createEl('details', { cls: 'chemedit-settings-section' });
         if (open) details.setAttribute('open', '');
         
-        const summary = details.createEl('summary', { attr: { style: 'font-size: 15px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 12px; outline: none; user-select: none;' } });
-        summary.innerHTML = `<span style="font-size: 18px;">${icon}</span> <span>${title}</span>`;
+        const summary = details.createEl('summary', { cls: 'chemedit-settings-summary' });
+        summary.createSpan({ cls: 'chemedit-settings-summary-icon', text: icon });
+        summary.createSpan({ text: title });
         
-        const contentDiv = details.createDiv({ attr: { style: 'padding: 0 15px 15px 15px; border-top: 1px solid var(--background-modifier-border);' } });
-        return contentDiv;
+        return details.createDiv({ cls: 'chemedit-settings-section-body' });
     }
     
     display(): void {
         const {containerEl} = this; 
         containerEl.empty(); 
         
-        containerEl.createEl('h2', {text: '🧪 ChemEdit Settings'});
-        
-        const howtoEl = containerEl.createDiv({ attr: { style: "margin-bottom: 25px; padding: 15px; background: var(--background-secondary); border-radius: 8px; border: 1px solid var(--interactive-accent);" } });
-        howtoEl.innerHTML = `
-            <div style="font-weight: 700; margin-bottom: 8px; color: var(--interactive-accent);">Quick How-To:</div>
-            <ul style="margin: 0; padding-left: 20px; color: var(--text-normal); font-size: 13px;">
-                <li><b>Draw:</b> Click the Hexagon icon in the left ribbon to draw a new structure.</li>
-                <li><b>Embeds:</b> Type <code>![[molecule.mol]]</code> or <code>![[reaction.rxn]]</code> directly in any note.</li>
-                <li><b>Dashboards:</b> Use the Command Palette (<code>Ctrl+P</code>) to open the LIMS Dashboards!</li>
-                <li><b>Edit:</b> Double-click any rendered molecule to open Ketcher!</li>
-            </ul>
-        `;
+        const howtoEl = containerEl.createDiv({ cls: 'chemedit-settings-howto' });
+        howtoEl.createDiv({ cls: 'chemedit-settings-howto-title', text: 'Quick how-to' });
+        const ul = howtoEl.createEl('ul');
+        const tip = (label: string, parts: (string | { code: string })[]) => {
+            const li = ul.createEl('li');
+            li.createEl('b', { text: `${label}: ` });
+            for (const p of parts) { if (typeof p === 'string') li.appendText(p); else li.createEl('code', { text: p.code }); }
+        };
+        tip('Draw', ['Click the hexagon icon in the left ribbon to draw a new structure.']);
+        tip('Embeds', ['Type ', { code: '![[molecule.mol]]' }, ' or ', { code: '![[reaction.rxn]]' }, ' directly in any note.']);
+        tip('Lab', ['Click the flask icon in the ribbon (or use the command palette, ', { code: 'Ctrl+P' }, ') to open the lab workspace.']);
+        tip('Edit', ['Double-click any rendered molecule to open Ketcher.']);
 
-        const genSec = this.createAccordion(containerEl, "General & File Paths", "📂", true);
+        const genSec = this.createAccordion(containerEl, "General & file paths", "📂", true);
         
-        new Setting(genSec).setName('Default ELN Directory').setDesc('Folder where new ELN experiments will be saved.').addText(text => text.setPlaceholder('Experiments/').setValue(this.plugin.settings.elnDirectory).onChange(async (v) => { this.plugin.settings.elnDirectory = v; await this.plugin.saveSettings(); }));
-        new Setting(genSec).setName('Default Experiment Prefix').setDesc('Prefix for new ELN files (e.g., EXP, JH, CHEM).').addText(text => text.setPlaceholder('EXP').setValue(this.plugin.settings.elnPrefix).onChange(async (v) => { this.plugin.settings.elnPrefix = v; await this.plugin.saveSettings(); }));
-        new Setting(genSec).setName('Analytical Sections').setDesc('Comma-separated list of sections to auto-generate inside new experiments.').addText(text => text.setPlaceholder('TLC, LCMS, NMR').setValue(this.plugin.settings.elnSections).onChange(async (v) => { this.plugin.settings.elnSections = v; await this.plugin.saveSettings(); }));
-        new Setting(genSec).setName('Compound Library File Path').setDesc('Point to a .md file (e.g. Meta/Compounds.md) that contains markdown tables or lists of your common chemicals. Used for auto-filling.').addText(text => text.setPlaceholder('Meta/Compounds.md').setValue(this.plugin.settings.libraryFilePath).onChange(async (v) => { this.plugin.settings.libraryFilePath = v; await this.plugin.saveSettings(); }));
-        new Setting(genSec).setName('Media Images Save Path').setDesc('Folder where camera/TLC pictures will be stored (e.g. Assets/)').addText(text => text.setPlaceholder('Assets/').setValue(this.plugin.settings.mediaSavePath).onChange(async (v) => { this.plugin.settings.mediaSavePath = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Experiments folder').setDesc('Folder where new ELN experiments are saved and where the lab workspace looks for them.').addText(text => text.setPlaceholder('Experiments/').setValue(this.plugin.settings.elnDirectory).onChange(async (v) => { this.plugin.settings.elnDirectory = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Default experiment prefix').setDesc('Prefix for new ELN files (e.g., EXP, JH, CHEM).').addText(text => text.setPlaceholder('EXP').setValue(this.plugin.settings.elnPrefix).onChange(async (v) => { this.plugin.settings.elnPrefix = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Analytical sections').setDesc('Comma-separated list of sections to auto-generate inside new experiments.').addText(text => text.setPlaceholder('TLC, LCMS, NMR').setValue(this.plugin.settings.elnSections).onChange(async (v) => { this.plugin.settings.elnSections = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Compound library file path').setDesc('Point to a .md file (e.g. Meta/Compounds.md) that contains markdown tables or lists of your common chemicals. Used for auto-filling.').addText(text => text.setPlaceholder('Meta/Compounds.md').setValue(this.plugin.settings.libraryFilePath).onChange(async (v) => { this.plugin.settings.libraryFilePath = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Media images save path').setDesc('Folder where camera/TLC pictures will be stored (e.g. Assets/)').addText(text => text.setPlaceholder('Assets/').setValue(this.plugin.settings.mediaSavePath).onChange(async (v) => { this.plugin.settings.mediaSavePath = v; await this.plugin.saveSettings(); }));
 
-        const modSec = this.createAccordion(containerEl, "Active Modules & Dashboards", "🧩");
+        const modSec = this.createAccordion(containerEl, "Active modules & dashboards", "🧩");
         modSec.createEl('p', { text: "Turn off features you don't use to save memory and declutter the command palette. (Restart Obsidian for changes to take effect).", cls: "setting-item-description" });
         
-        new Setting(modSec).setName('Enable Excalidraw Bridge').setDesc('Injects the chemical drawing toolbar into Excalidraw files.').addToggle(t => t.setValue(this.plugin.settings.enableExcalidrawBridge).onChange(async (v) => { this.plugin.settings.enableExcalidrawBridge = v; await this.plugin.saveSettings(); }));
-        new Setting(modSec).setName('Enable Obsidian Canvas Bridge').setDesc('Injects the chemical drawing toolbar into native Obsidian Canvas files.').addToggle(t => t.setValue(this.plugin.settings.enableCanvasBridge).onChange(async (v) => { this.plugin.settings.enableCanvasBridge = v; await this.plugin.saveSettings(); }));
-        new Setting(modSec).setName('Enable Core Dashboards & ELN').setDesc('Allows rendering of ```eln and enables the LIMS Dashboards.').addToggle(t => t.setValue(this.plugin.settings.enableEln).onChange(async (v) => { this.plugin.settings.enableEln = v; await this.plugin.saveSettings(); }));
+        new Setting(modSec).setName('Enable Excalidraw bridge').setDesc('Injects the chemical drawing toolbar into Excalidraw files.').addToggle(t => t.setValue(this.plugin.settings.enableExcalidrawBridge).onChange(async (v) => { this.plugin.settings.enableExcalidrawBridge = v; await this.plugin.saveSettings(); }));
+        new Setting(modSec).setName('Enable Canvas bridge').setDesc('Injects the chemical drawing toolbar into native Obsidian Canvas files.').addToggle(t => t.setValue(this.plugin.settings.enableCanvasBridge).onChange(async (v) => { this.plugin.settings.enableCanvasBridge = v; await this.plugin.saveSettings(); }));
+        new Setting(modSec).setName('Enable ELN and lab workspace').setDesc('Allows rendering of ```eln and enables the lab workspace (experiments, inventory, orders, equipment, protocols…).').addToggle(t => t.setValue(this.plugin.settings.enableEln).onChange(async (v) => { this.plugin.settings.enableEln = v; await this.plugin.saveSettings(); }));
         new Setting(modSec).setName('Enable Chem Navigator').setDesc('Enables the interactive side-panel for contextual chemistry analysis.').addToggle(t => t.setValue(this.plugin.settings.enableNavigator).onChange(async (v) => { this.plugin.settings.enableNavigator = v; await this.plugin.saveSettings(); }));
-        new Setting(modSec).setName('Enable Synthesis Pathways').setDesc('Allows rendering of interactive ```chem-pathway and ```synthesis-plan blocks.').addToggle(t => t.setValue(this.plugin.settings.enablePathways).onChange(async (v) => { this.plugin.settings.enablePathways = v; await this.plugin.saveSettings(); }));
-        new Setting(modSec).setName('Enable Chemistry Context Menu').setDesc('Shows properties and copy options when you right-click a SMILES block.').addToggle(t => t.setValue(this.plugin.settings.enableContextMenu).onChange(async (v) => { this.plugin.settings.enableContextMenu = v; await this.plugin.saveSettings(); }));
+        new Setting(modSec).setName('Enable synthesis pathways').setDesc('Allows rendering of interactive ```chem-pathway and ```synthesis-plan blocks.').addToggle(t => t.setValue(this.plugin.settings.enablePathways).onChange(async (v) => { this.plugin.settings.enablePathways = v; await this.plugin.saveSettings(); }));
+        new Setting(modSec).setName('Enable chemistry context menu').setDesc('Shows properties and copy options when you right-click a SMILES block.').addToggle(t => t.setValue(this.plugin.settings.enableContextMenu).onChange(async (v) => { this.plugin.settings.enableContextMenu = v; await this.plugin.saveSettings(); }));
 
-        modSec.createEl('h4', { text: 'Enable Specific Dashboards', attr: { style: 'margin-top: 20px; margin-bottom: 10px; color: var(--text-normal); border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 5px;' }});
-        const makeDbToggle = (name: string, settingKey: keyof ChemEditSettings) => {
-            new Setting(modSec).setName(name).addToggle(t => t.setValue(this.plugin.settings[settingKey] as boolean).onChange(async (v) => { (this.plugin.settings as any)[settingKey] = v; await this.plugin.saveSettings(); }));
-        };
-        makeDbToggle('🧪 ELN Notebook', 'enableElnDashboard');
-        makeDbToggle('🛒 Orders & Requests', 'enableOrdersDashboard');
-        makeDbToggle('📦 Chemical Inventory', 'enableInventoryDashboard');
-        makeDbToggle('🔬 Lab Equipment', 'enableEquipmentDashboard');
-        makeDbToggle('📄 SOPs & Protocols', 'enableProtocolsDashboard');
-        makeDbToggle('📚 Compounds Library', 'enableLibraryDashboard');
-        makeDbToggle('🖼️ Drawings Gallery', 'enableGalleryDashboard');
-        makeDbToggle('📊 Characterization Data', 'enableCharacterizationDashboard');
 
-        const linkSec = this.createAccordion(containerEl, "Context Menu Web Links", "🌐");
+        const labSec = this.createAccordion(containerEl, "Lab workspace", "🧪");
+        const st = this.plugin.settings;
+        new Setting(labSec).setName('Your name').setDesc('Used for bookings, check-outs, order requests and protocol reviews.').addText(t => t.setValue(st.userName).onChange(async (v) => { st.userName = v.trim(); await this.plugin.saveSettings(); }));
+        for (const [id, label, def] of [['compounds', 'Compounds folder', 'Library'], ['inventory', 'Inventory folder', 'Inventory'], ['orders', 'Orders folder', 'Orders'], ['equipment', 'Equipment folder', 'Equipment'], ['protocols', 'Protocols folder', 'Protocols'], ['analytics', 'Characterisation folder', 'Characterization']] as const)
+            new Setting(labSec).setName(label).setDesc('Notes here (or with the matching tag) appear in the lab workspace.').addText(t => t.setPlaceholder(def).setValue(st.labFolders[id] ?? '').onChange(async (v) => { if (v.trim()) st.labFolders[id] = v.trim().replace(/\/$/, ''); else delete st.labFolders[id]; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Tracked analyses').setDesc('Front-matter keys shown as columns on the Analytics page.').addText(t => t.setValue(st.charMetrics).onChange(async (v) => { st.charMetrics = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Photo size (px)').setDesc('Photos are downscaled to this longest side (JPEG) to keep the vault small.').addText(t => t.setValue(String(st.photoMaxPx)).onChange(async (v) => { st.photoMaxPx = parseInt(v) || 1600; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('New experiment template').setDesc('MBook lab-book layout (General Remarks → Conclusion), its electrochemistry variant, or the 1.x layout.')
+            .addDropdown(d => d.addOptions({ classic: 'Lab book (MBook)', electro: 'Lab book — electrochemistry', legacy: 'Simple (1.x)' }).setValue(st.elnTemplate).onChange(async (v) => { st.elnTemplate = v === 'electro' || v === 'legacy' ? v : 'classic'; await this.plugin.saveSettings(); }));
+
+        const ust = st as unknown as Record<string, unknown>;
+        new Setting(labSec).setName('Experiments as folder notes').setDesc('New experiments become ELN/EXP-001/EXP-001.md; their photos and files go into that folder.').addToggle(t => t.setValue(!!ust.elnFolderNotes).onChange(async (v) => { ust.elnFolderNotes = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Inbox folder').setDesc('Drop photos, spectra (JCAMP-DX), Excel files here: a file whose name holds an experiment code is moved into that experiment.').addText(t => t.setPlaceholder('ELN/Inbox').setValue(String(ust.elnInboxFolder ?? 'ELN/Inbox')).onChange(async (v) => { ust.elnInboxFolder = v.replace(/^\/|\/$/g, ''); await this.plugin.saveSettings(); }))
+            .addButton(b => b.setButtonText('File now').onClick(() => { void (this.plugin.app as unknown as { commands: { executeCommandById(id: string): boolean } }).commands.executeCommandById(this.plugin.manifest.id + ':eln-file-inbox'); }));
+        new Setting(labSec).setName('File the inbox automatically').setDesc('As soon as a file appears in the inbox folder.').addToggle(t => t.setValue(ust.elnInboxAuto !== false).onChange(async (v) => { ust.elnInboxAuto = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Report a problem or suggestion').setDesc('Prepare a GitHub issue (or copy the text) with optional system info.').addButton(b => b.setButtonText('Report…').onClick(() => openFeedback(this.plugin.uni)));
+
+        const planSec = this.createAccordion(containerEl, "Synthesis plans", "🗺️");
+        const pl = (st.plan ??= { ...DEFAULT_SETTINGS.plan });
+        new Setting(planSec).setName('Skin').setDesc("Default look of every synthesis plan. A block's own skin: line, or the view panel, still wins.")
+            .addDropdown(d => d.addOptions({ auto: 'Obsidian (follows the theme)', paper: 'Paper', dark: 'Night (dark)', blueprint: 'Blueprint', chalk: 'Chalkboard', print: 'Print (black on white)' }).setValue(pl.skin).onChange(async (v) => { pl.skin = v; await this.plugin.saveSettings(); }));
+        new Setting(planSec).setName('Arrows').addDropdown(d => d.addOptions({ curved: 'Curved', elbow: 'Elbow', straight: 'Straight' }).setValue(pl.edges).onChange(async (v) => { pl.edges = v; await this.plugin.saveSettings(); }));
+        new Setting(planSec).setName('Direction').addDropdown(d => d.addOptions({ LR: 'Left → right', TB: 'Top ↓ down' }).setValue(pl.layout).onChange(async (v) => { pl.layout = v; await this.plugin.saveSettings(); }));
+        new Setting(planSec).setName('Density').addDropdown(d => d.addOptions({ comfortable: 'Roomy', compact: 'Compact' }).setValue(pl.density).onChange(async (v) => { pl.density = v; await this.plugin.saveSettings(); }));
+        new Setting(planSec).setName('Formula text').setDesc('Smart: H2SO4, CH2Cl2 and Ph2S+ get sub/superscripts; labels such as P1 or 3a do not. ChemDraw: every number after a letter is a subscript. Off: as typed.')
+            .addDropdown(d => d.addOptions({ auto: 'Smart (default)', on: 'ChemDraw formula style', off: 'Off' }).setValue(pl.formula).onChange(async (v) => { pl.formula = v; await this.plugin.saveSettings(); }));
+
+        const linkSec = this.createAccordion(containerEl, "Context menu web links", "🌐");
         linkSec.createEl('p', { text: "Customize the web searches available when you right-click a chemical structure. Use {{smiles}} to inject the SMILES string.", cls: "setting-item-description" });
         
-        new Setting(linkSec).setName('Custom Link 1 Name').addText(text => text.setValue(this.plugin.settings.contextUrl1Name).onChange(async (v) => { this.plugin.settings.contextUrl1Name = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 1 URL').addText(text => text.setValue(this.plugin.settings.contextUrl1).onChange(async (v) => { this.plugin.settings.contextUrl1 = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 2 Name').addText(text => text.setValue(this.plugin.settings.contextUrl2Name).onChange(async (v) => { this.plugin.settings.contextUrl2Name = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 2 URL').addText(text => text.setValue(this.plugin.settings.contextUrl2).onChange(async (v) => { this.plugin.settings.contextUrl2 = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 3 Name').addText(text => text.setValue(this.plugin.settings.contextUrl3Name).onChange(async (v) => { this.plugin.settings.contextUrl3Name = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 3 URL').addText(text => text.setValue(this.plugin.settings.contextUrl3).onChange(async (v) => { this.plugin.settings.contextUrl3 = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 4 Name').addText(text => text.setValue(this.plugin.settings.contextUrl4Name).onChange(async (v) => { this.plugin.settings.contextUrl4Name = v; await this.plugin.saveSettings(); }));
-        new Setting(linkSec).setName('Custom Link 4 URL').addText(text => text.setValue(this.plugin.settings.contextUrl4).onChange(async (v) => { this.plugin.settings.contextUrl4 = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 1 name').addText(text => text.setValue(this.plugin.settings.contextUrl1Name).onChange(async (v) => { this.plugin.settings.contextUrl1Name = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 1 URL').addText(text => text.setValue(this.plugin.settings.contextUrl1).onChange(async (v) => { this.plugin.settings.contextUrl1 = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 2 name').addText(text => text.setValue(this.plugin.settings.contextUrl2Name).onChange(async (v) => { this.plugin.settings.contextUrl2Name = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 2 URL').addText(text => text.setValue(this.plugin.settings.contextUrl2).onChange(async (v) => { this.plugin.settings.contextUrl2 = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 3 name').addText(text => text.setValue(this.plugin.settings.contextUrl3Name).onChange(async (v) => { this.plugin.settings.contextUrl3Name = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 3 URL').addText(text => text.setValue(this.plugin.settings.contextUrl3).onChange(async (v) => { this.plugin.settings.contextUrl3 = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 4 name').addText(text => text.setValue(this.plugin.settings.contextUrl4Name).onChange(async (v) => { this.plugin.settings.contextUrl4Name = v; await this.plugin.saveSettings(); }));
+        new Setting(linkSec).setName('Custom link 4 URL').addText(text => text.setValue(this.plugin.settings.contextUrl4).onChange(async (v) => { this.plugin.settings.contextUrl4 = v; await this.plugin.saveSettings(); }));
 
-        const scriptSec = this.createAccordion(containerEl, "Scripting Engine", "📜");
-        new Setting(scriptSec).setName('Enable Script Engine').setDesc('Turn off to save memory if you do not use custom JavaScript macros.').addToggle(t => t.setValue(this.plugin.settings.enableScripting).onChange(async (v) => { this.plugin.settings.enableScripting = v; await this.plugin.saveSettings(); this.display(); }));
+        const scriptSec = this.createAccordion(containerEl, "Scripting engine", "📜");
+        new Setting(scriptSec).setName('Enable script engine').setDesc('Turn off to save memory if you do not use custom JavaScript macros.').addToggle(t => t.setValue(this.plugin.settings.enableScripting).onChange(async (v) => { this.plugin.settings.enableScripting = v; await this.plugin.saveSettings(); this.display(); }));
         
         if (this.plugin.settings.enableScripting) {
             const storeWrap = scriptSec.createDiv({ attr: { style: "padding: 15px; background: var(--background-secondary-alt); border: 1px solid var(--background-modifier-border); border-radius: 8px; margin: 15px 0; display: flex; justify-content: space-between; align-items: center;" }});
@@ -165,40 +186,62 @@ export class ChemEditSettingTab extends PluginSettingTab {
             storeText.createEl("div", { text: "Browse and install community macros.", attr: { style: "font-size: 12px; color: var(--text-muted); margin-top: 4px;" }});
             const openStoreBtn = storeWrap.createEl("button", { text: "Browse Scripts", cls: "mod-cta" });
             openStoreBtn.onclick = () => { new Notice("Script Store coming soon!"); };
-            new Setting(scriptSec).setName('Scripts Folder').setDesc('Folder containing custom .js scripts.').addText(text => text.setPlaceholder('ChemEdit/Scripts').setValue(this.plugin.settings.scriptsFolder).onChange(async (v) => { this.plugin.settings.scriptsFolder = v; await this.plugin.saveSettings(); }));
+            new Setting(scriptSec).setName('Scripts folder').setDesc('Folder containing custom .js scripts.').addText(text => text.setPlaceholder('ChemEdit/Scripts').setValue(this.plugin.settings.scriptsFolder).onChange(async (v) => { this.plugin.settings.scriptsFolder = v; await this.plugin.saveSettings(); }));
         }
 
-        const renderSec = this.createAccordion(containerEl, "Rendering & Theming", "🎨");
-        new Setting(renderSec).setName('Image Size (Block Embeds)').setDesc('Width and Height of the rendered structure blocks (pixels)').addText(text => text.setPlaceholder('Width (300)').setValue(this.plugin.settings.width.toString()).onChange(async (v) => { this.plugin.settings.width = parseInt(v) || 300; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Height (300)').setValue(this.plugin.settings.height.toString()).onChange(async (v) => { this.plugin.settings.height = parseInt(v) || 300; await this.plugin.saveSettings(); }));
+        const renderSec = this.createAccordion(containerEl, "Rendering & theming", "🎨");
+        new Setting(renderSec).setName('Image size (block embeds)').setDesc('Width and Height of the rendered structure blocks (pixels)').addText(text => text.setPlaceholder('Width (300)').setValue(this.plugin.settings.width.toString()).onChange(async (v) => { this.plugin.settings.width = parseInt(v) || 300; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Height (300)').setValue(this.plugin.settings.height.toString()).onChange(async (v) => { this.plugin.settings.height = parseInt(v) || 300; await this.plugin.saveSettings(); }));
         new Setting(renderSec).setName('Render SMILES as SVG').setDesc('Uses SVG instead of High-DPI Canvas for SMILES blocks.').addToggle(toggle => toggle.setValue(this.plugin.settings.useSvgSmiles).onChange(async (value) => { this.plugin.settings.useSvgSmiles = value; await this.plugin.saveSettings(); }));
-        new Setting(renderSec).setName('ChemDraw ACS 1996 Style (Ketcher)').setDesc('Applies the classic ACS Document 1996 drawing settings.').addToggle(toggle => toggle.setValue(this.plugin.settings.useAcsSettings).onChange(async (value) => { this.plugin.settings.useAcsSettings = value; await this.plugin.saveSettings(); }));
+        
+        new Setting(renderSec).setName('PNG export resolution').setDesc('Scale used by "Copy image as PNG" in the structure right-click menu. 4× is about 300 dpi at normal figure size.')
+            .addDropdown(drop => drop.addOption('2', '2×').addOption('4', '4× (≈300 dpi)').addOption('6', '6×').addOption('8', '8×')
+                .setValue(String(this.plugin.settings.pngScale ?? 4))
+                .onChange(async (v) => { this.plugin.settings.pngScale = parseInt(v) || 4; await this.plugin.saveSettings(); }));
+
+        new Setting(renderSec).setName('Force SmilesDrawer for all formats').setDesc('Converts non-SMILES formats (like .cdxml) to SMILES in the background and renders them uniformly with SmilesDrawer.').addToggle(toggle => toggle.setValue(this.plugin.settings.forceSmilesDrawerForAll).onChange(async (value) => { this.plugin.settings.forceSmilesDrawerForAll = value; await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); }));
+        
+        new Setting(renderSec).setName('Chemical drawing style (Ketcher)').setDesc('Applies professional publication formatting to your structures.').addDropdown(drop => drop.addOption('default', 'Default (Ketcher)').addOption('acs1996', 'ACS 1996').addOption('totalsynthesis', 'Total Synthesis (Bold & Large)').addOption('rsc', 'RSC (Royal Society of Chemistry)').addOption('wiley', 'Wiley').setValue(this.plugin.settings.drawingStyle).onChange(async (v) => { this.plugin.settings.drawingStyle = v; await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); }));
         
         const themeOptions = { 'light': 'Light', 'dark': 'Dark', 'oldschool': 'Oldschool (B&W)', 'solarized': 'Solarized Light', 'solarized-dark': 'Solarized Dark', 'matrix': 'Matrix', 'cyberpunk': 'Cyberpunk' };
         new Setting(renderSec).setName('Themes').setDesc('Light and Dark mode rendering themes.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.lightTheme).onChange(async (value) => { this.plugin.settings.lightTheme = value; await this.plugin.saveSettings(); })).addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.darkTheme).onChange(async (value) => { this.plugin.settings.darkTheme = value; await this.plugin.saveSettings(); }));
 
-        const pasteSec = this.createAccordion(containerEl, "Smart Paste & Inline Embeds", "📋");
+        const pasteSec = this.createAccordion(containerEl, "Smart paste & inline embeds", "📋");
         new Setting(pasteSec).setName('Auto-format pasted SMILES').addToggle(toggle => toggle.setValue(this.plugin.settings.smartPasteSmiles).onChange(async (value) => { this.plugin.settings.smartPasteSmiles = value; await this.plugin.saveSettings(); }));
         new Setting(pasteSec).setName('Auto-format pasted MOL text').addToggle(toggle => toggle.setValue(this.plugin.settings.smartPasteMol).onChange(async (value) => { this.plugin.settings.smartPasteMol = value; await this.plugin.saveSettings(); }));
-        new Setting(pasteSec).setName('Supported File Extensions').setDesc('Comma-separated list of extensions that render automatically via ![[file.ext]]').addText(text => text.setPlaceholder('mol, cdxml, ket...').setValue(this.plugin.settings.supportedEmbedExtensions).onChange(async (v) => { this.plugin.settings.supportedEmbedExtensions = v; await this.plugin.saveSettings(); }));
-        new Setting(pasteSec).setName('Inline Image Size').setDesc('Max width/height for inline text structures.').addText(text => text.setPlaceholder('Width (150)').setValue(this.plugin.settings.inlineWidth.toString()).onChange(async (v) => { this.plugin.settings.inlineWidth = parseInt(v) || 150; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Height (150)').setValue(this.plugin.settings.inlineHeight.toString()).onChange(async (v) => { this.plugin.settings.inlineHeight = parseInt(v) || 150; await this.plugin.saveSettings(); }));
-        new Setting(pasteSec).setName('Inline Prefixes').setDesc('Text prefixes used to trigger inline rendering.').addText(text => text.setPlaceholder('SMILES ($smiles=)').setValue(this.plugin.settings.inlineSmilesPrefix).onChange(async (v) => { this.plugin.settings.inlineSmilesPrefix = v; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Files ($mol=)').setValue(this.plugin.settings.inlineMolPrefix).onChange(async (v) => { this.plugin.settings.inlineMolPrefix = v; await this.plugin.saveSettings(); }));
+        new Setting(pasteSec).setName('Supported file extensions').setDesc('Comma-separated list of extensions that render automatically via ![[file.ext]]').addText(text => text.setPlaceholder('mol, cdxml, ket...').setValue(this.plugin.settings.supportedEmbedExtensions).onChange(async (v) => { this.plugin.settings.supportedEmbedExtensions = v; await this.plugin.saveSettings(); }));
+        new Setting(pasteSec).setName('Inline image size').setDesc('Max width/height for inline text structures.').addText(text => text.setPlaceholder('Width (150)').setValue(this.plugin.settings.inlineWidth.toString()).onChange(async (v) => { this.plugin.settings.inlineWidth = parseInt(v) || 150; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Height (150)').setValue(this.plugin.settings.inlineHeight.toString()).onChange(async (v) => { this.plugin.settings.inlineHeight = parseInt(v) || 150; await this.plugin.saveSettings(); }));
+        new Setting(pasteSec).setName('Inline prefixes').setDesc('Text prefixes used to trigger inline rendering.').addText(text => text.setPlaceholder('SMILES ($smiles=)').setValue(this.plugin.settings.inlineSmilesPrefix).onChange(async (v) => { this.plugin.settings.inlineSmilesPrefix = v; await this.plugin.saveSettings(); })).addText(text => text.setPlaceholder('Files ($mol=)').setValue(this.plugin.settings.inlineMolPrefix).onChange(async (v) => { this.plugin.settings.inlineMolPrefix = v; await this.plugin.saveSettings(); }));
 
-        const iconSec = this.createAccordion(containerEl, "Sidebar Ribbon Icons", "🗂️");
-        new Setting(iconSec).setName('Show LIMS Dashboards Icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showDashboardRibbonIcon).onChange(async (value) => { this.plugin.settings.showDashboardRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
-        new Setting(iconSec).setName('Show "Create Blank ELN" Icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showElnRibbonIcon).onChange(async (value) => { this.plugin.settings.showElnRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
-        new Setting(iconSec).setName('Show "Take Photo/TLC" Icons').addToggle(toggle => toggle.setValue(this.plugin.settings.showMediaRibbonIcons).onChange(async (value) => { this.plugin.settings.showMediaRibbonIcons = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
-        new Setting(iconSec).setName('Show Chem Navigator Icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showNavigatorRibbonIcon).onChange(async (value) => { this.plugin.settings.showNavigatorRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
+        const iconSec = this.createAccordion(containerEl, "Sidebar ribbon icons", "🗂️");
+        new Setting(iconSec).setName('Show LIMS dashboards icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showDashboardRibbonIcon).onChange(async (value) => { this.plugin.settings.showDashboardRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
+        new Setting(iconSec).setName('Show "Create blank ELN" icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showElnRibbonIcon).onChange(async (value) => { this.plugin.settings.showElnRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
+        new Setting(iconSec).setName('Show "Take photo/TLC" icons').addToggle(toggle => toggle.setValue(this.plugin.settings.showMediaRibbonIcons).onChange(async (value) => { this.plugin.settings.showMediaRibbonIcons = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
+        new Setting(iconSec).setName('Show Chem Navigator icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showNavigatorRibbonIcon).onChange(async (value) => { this.plugin.settings.showNavigatorRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
 
-        const resetWrap = containerEl.createDiv({ attr: { style: "margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--background-modifier-border); display: flex; justify-content: space-between; align-items: center;" } });
-        resetWrap.createDiv({ text: "Danger Zone", attr: { style: "color: var(--text-error); font-weight: bold;" }});
-        const resetBtn = resetWrap.createEl("button", { text: "Reset to Default Settings", attr: { style: "background-color: transparent; border: 1px solid var(--text-error); color: var(--text-error);" }});
-        resetBtn.onclick = async () => {
-            if (confirm("Are you sure you want to reset all ChemEdit settings to their defaults? This cannot be undone.")) {
-                this.plugin.settings = Object.assign({}, DEFAULT_SETTINGS);
-                await this.plugin.saveSettings();
-                new Notice("ChemEdit settings reset to defaults. Please restart Obsidian.");
-                this.display();
-            }
-        };
+        new Setting(containerEl).setName('Danger zone').setHeading();
+        new Setting(containerEl)
+            .setName('Reset to default settings')
+            .setDesc('Restores every ChemEdit option to its default value. This cannot be undone.')
+            .addButton(btn => btn.setButtonText('Reset').setWarning().onClick(() => {
+                new ConfirmModal(this.app, 'Reset all ChemEdit settings to their defaults? This cannot be undone.', async () => {
+                    this.plugin.settings = Object.assign({}, DEFAULT_SETTINGS);
+                    await this.plugin.saveSettings();
+                    new Notice("ChemEdit settings reset to defaults. Please restart Obsidian.");
+                    this.display();
+                }).open();
+            }));
     }
+}
+
+/** Simple yes/no confirmation dialog (replaces window.confirm, which is not allowed in plugins). */
+export class ConfirmModal extends Modal {
+    constructor(app: App, private message: string, private onConfirm: () => void | Promise<void>) { super(app); }
+    onOpen() {
+        this.setTitle('Please confirm');
+        this.contentEl.createEl('p', { text: this.message });
+        new Setting(this.contentEl)
+            .addButton(b => b.setButtonText('Cancel').onClick(() => this.close()))
+            .addButton(b => b.setButtonText('Confirm').setWarning().onClick(async () => { this.close(); await this.onConfirm(); }));
+    }
+    onClose() { this.contentEl.empty(); }
 }

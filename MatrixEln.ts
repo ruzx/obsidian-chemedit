@@ -1,5 +1,6 @@
 // MatrixEln.ts
-import { App, Notice } from 'obsidian';
+import { App, Notice, MarkdownView, parseYaml, stringifyYaml } from 'obsidian';
+import { setHtml, getMarkdownViewForPath } from './utils';
 
 export class MatrixCalculator {
     static calculate(data: any) {
@@ -51,22 +52,15 @@ export class MatrixElnRenderer {
     constructor(plugin: any) { this.plugin = plugin; }
 
     async renderBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml, stringifyYaml } = require('obsidian'); 
         
         const wrapper = el.createDiv();
         const themeColor = "#6366f1"; 
         const bdColor = "var(--background-modifier-border)";
         const bgSec = "var(--background-secondary)"; // <-- FIXED: Added missing variable
 
-        wrapper.style.position = "relative"; 
-        wrapper.style.border = `1px solid ${bdColor}`; 
-        wrapper.style.borderRadius = "12px";
-        wrapper.style.backgroundColor = "var(--background-primary)";
-        wrapper.style.padding = "24px";
-        wrapper.style.boxShadow = "0 4px 12px rgba(99, 102, 241, 0.05)";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.width = "100%";
-        wrapper.style.marginBottom = "15px";
+        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
+        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "24px", boxShadow: "0 4px 12px rgba(99, 102, 241, 0.05)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
 
         try {
             let data = parseYaml(source);
@@ -181,16 +175,13 @@ export class MatrixElnRenderer {
 
             // Action Bar
             const actionBar = wrapper.createDiv();
-            Object.assign(actionBar.style, { display: "flex", gap: "10px", marginTop: "15px", flexWrap: "wrap", justifyContent: "flex-end" });
+            (actionBar).setCssStyles({ display: "flex", gap: "10px", marginTop: "15px", flexWrap: "wrap", justifyContent: "flex-end" });
             
             const createBtn = (text: string, onClick: () => void) => {
                 const btn = actionBar.createDiv();
-                btn.innerHTML = text; btn.style.cursor = "pointer";
-                btn.style.fontSize = "11px"; btn.style.padding = "6px 12px"; btn.style.fontWeight = "600";
-                btn.style.backgroundColor = "var(--background-secondary)"; btn.style.border = "1px solid var(--background-modifier-border)";
-                btn.style.color = "var(--text-normal)"; btn.style.borderRadius = "6px";
-                btn.onmouseover = () => { btn.style.borderColor = themeColor; btn.style.color = themeColor; };
-                btn.onmouseout = () => { btn.style.borderColor = "var(--background-modifier-border)"; btn.style.color = "var(--text-normal)"; };
+                setHtml(btn, text); btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "6px 12px", fontWeight: "600", backgroundColor: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", color: "var(--text-normal)", borderRadius: "6px" });
+                btn.onmouseover = () => { btn.setCssStyles({ borderColor: themeColor, color: themeColor }); };
+                btn.onmouseout = () => { btn.setCssStyles({ borderColor: "var(--background-modifier-border)", color: "var(--text-normal)" }); };
                 btn.onclick = onClick; return btn;
             };
 
@@ -218,12 +209,9 @@ export class MatrixElnRenderer {
                 new Notice("Machine-Learning ready CSV copied to clipboard!");
             });
 
-            const styleBlock = document.createElement("style");
-            styleBlock.innerHTML = `.matrix-yield-cell:hover { background-color: rgba(99, 102, 241, 0.1); }`;
-            wrapper.appendChild(styleBlock);
 
             const contentDiv = document.createElement("div");
-            contentDiv.innerHTML = html;
+            setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
             wrapper.appendChild(actionBar);
 
@@ -237,23 +225,22 @@ export class MatrixElnRenderer {
                     const idx = parseInt(target.getAttribute('data-idx') || '0', 10);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.innerHTML = ''; target.style.padding = "4px"; 
+                    target.empty(); target.setCssStyles({ padding: "4px" }); 
                     
                     const input = document.createElement('input');
                     input.type = 'number'; input.step = "any";
                     input.value = currentValText;
-                    Object.assign(input.style, { width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "14px", fontWeight: "bold", color: "var(--text-normal)", textAlign: "right" });
+                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "14px", fontWeight: "bold", color: "var(--text-normal)", textAlign: "right" });
                     
                     target.appendChild(input); input.focus();
 
                     const finishEdit = () => {
                         const newValStr = input.value.trim().replace(/,/g, '.'); 
-                        const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
-                            const { parseYaml, stringifyYaml } = require('obsidian');
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -276,7 +263,7 @@ export class MatrixElnRenderer {
             return wrapper;
 
         } catch (err: any) {
-            wrapper.innerHTML = `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Matrix Error:</b><br>${err.message}</div>`;
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Matrix Error:</b><br>${err.message}</div>`);
             return wrapper;
         }
     }

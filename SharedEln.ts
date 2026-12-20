@@ -1,10 +1,12 @@
 // SharedEln.ts
-import { App, Modal, Notice, requestUrl, MarkdownView, TFile, Menu, FuzzySuggestModal } from 'obsidian';
+import { App, Modal, Notice, requestUrl, MarkdownView, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
+import { setHtml, getMarkdownViewForPath } from './utils';
+import { showChemicalContextMenu } from './SharedContextMenu';
 
 // ------------------------------------------------------------------
-// OFFLINE MOLECULAR WEIGHT CALCULATOR (Indigo Primary + OpenChemLib + Web Fallback)
+// OFFLINE MOLECULAR WEIGHT CALCULATOR (OpenChemLib Primary + Ketcher + Web Fallback)
 // ------------------------------------------------------------------
 export async function calculateMwOffline(smiles: string, plugin?: any): Promise<{ mw: number, formula: string }> {
     try {
@@ -14,20 +16,27 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
         // They do not affect MW/Formula, but they cause parsing bugs in OpenChemLib and PubChem APIs.
         const sForMw = cleanSmiles.replace(/[\/\\]/g, '');
 
+        // 2. FAST PATH: OpenChemLib (Instant, synchronous)
+        // This entirely skips the "Calculating..." 5-second wait by evaluating MW in <1ms
+        await ChemDataEngine.init();
+        let props = ChemDataEngine.getPropertiesFromSmiles(sForMw);
+        if (props && props.mw > 0) {
+            return { mw: props.mw, formula: props.formula };
+        }
+
         if (plugin) {
-            // 2. Wait for Ketcher engine to boot up (max 5 seconds)
+            // 3. Fallback Engine: Ketcher (Matches Ketcher UI exactly, highly accurate Indigo backend)
             let bootWait = 0;
             while (!plugin.headlessKetcher && bootWait < 50) {
-                await new Promise(r => setTimeout(r, 100));
+                await new Promise(r => window.setTimeout(r, 100));
                 bootWait++;
             }
 
-            // 3. Primary Engine: Ketcher (Matches Ketcher UI exactly, highly accurate Indigo backend)
             if (plugin.headlessKetcher && typeof plugin.headlessKetcher.calculate === 'function') {
                 let timeout = 0;
                 // Wait for Ketcher to be free (it might be generating SVGs)
                 while (plugin.isProcessingHeadless && timeout < 100) { 
-                    await new Promise(r => setTimeout(r, 50));
+                    await new Promise(r => window.setTimeout(r, 50));
                     timeout++;
                 }
                 
@@ -38,13 +47,13 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
                             // Clear canvas first, set molecule, then wait a tick for Redux to sync state
                             await plugin.headlessKetcher.setMolecule("");
                             await plugin.headlessKetcher.setMolecule(sForMw);
-                            await new Promise(r => setTimeout(r, 50)); 
+                            await new Promise(r => window.setTimeout(r, 50)); 
                             return await plugin.headlessKetcher.calculate();
                         };
 
                         const ketcherProps = await Promise.race([
                             calcTask(),
-                            new Promise<any>((_, reject) => setTimeout(() => reject(new Error("Ketcher timeout")), 3000))
+                            new Promise<any>((_, reject) => window.setTimeout(() => reject(new Error("Ketcher timeout")), 3000))
                         ]);
 
                         if (ketcherProps && ketcherProps['molecular-weight']) {
@@ -57,25 +66,19 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
                             }
                         }
                     } catch(e) {
-                        console.warn("ChemEdit: Headless MW calculation failed, falling back to OCL/Web.", e);
+                        console.warn("ChemEdit: Headless MW calculation failed, falling back to Web.", e);
                     } finally {
                         plugin.isProcessingHeadless = false; // ALWAYS Release Lock
                         // Trigger queue processing if SVGs piled up while we were calculating
                         if (plugin.headlessQueue && plugin.headlessQueue.length > 0) {
-                            setTimeout(() => plugin.processHeadlessQueue(), 10);
+                            window.setTimeout(() => plugin.processHeadlessQueue(), 10);
                         }
                     }
                 }
             }
         }
 
-        // 4. Offline Fallback: OpenChemLib
-        let props = ChemDataEngine.getPropertiesFromSmiles(sForMw);
-        if (props && props.mw > 0) {
-            return { mw: props.mw, formula: props.formula };
-        }
-
-        // 5. Web Fallback 1: NCI Cactus
+        // 4. Web Fallback 1: NCI Cactus
         try {
             const mwRes = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(sForMw)}/mw`);
             const formulaRes = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(sForMw)}/formula`);
@@ -84,7 +87,7 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
             }
         } catch (e) {}
 
-        // 6. Web Fallback 2: PubChem
+        // 5. Web Fallback 2: PubChem
         try {
             const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(sForMw)}/property/MolecularWeight,MolecularFormula/JSON`);
             if (res.status === 200) {
@@ -95,7 +98,7 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
 
     } catch(e) {}
     
-    // 7. Absolute text-based fallback
+    // 6. Absolute text-based fallback
     return fallbackMW(smiles);
 }
 
@@ -210,14 +213,14 @@ export class AddToLibraryModal extends Modal {
         contentEl.createEl("h3", { text: "Add to Compound Library" });
         contentEl.createEl("p", { text: `SMILES: ${this.smiles.substring(0, 50)}${this.smiles.length > 50 ? '...' : ''}`, cls: "color-text-muted", attr: {style: "font-family: monospace; font-size: 11px; word-break: break-all;"} });
         const input = contentEl.createEl("input", { type: "text", placeholder: "Compound Name (e.g. THF)" });
-        input.style.width = "100%"; input.style.marginBottom = "15px";
+        input.setCssStyles({ width: "100%", marginBottom: "15px" });
         input.onchange = (e: any) => this.name = e.target.value;
         const btnRow = contentEl.createDiv({ attr: {style: "display:flex; justify-content:flex-end; gap: 10px;"}});
         const cancelBtn = btnRow.createEl("button", { text: "Cancel" }); cancelBtn.onclick = () => this.close();
         const btn = btnRow.createEl("button", { text: "Add to Library", cls: "mod-cta" });
         btn.onclick = () => { if (!this.name.trim()) { new Notice("Please enter a name."); return; } this.onSubmit(this.name.trim(), this.smiles); this.close(); };
         input.addEventListener("keypress", (e) => { if (e.key === "Enter") btn.click(); });
-        setTimeout(() => input.focus(), 50);
+        window.setTimeout(() => input.focus(), 50);
     }
     onClose() { this.contentEl.empty(); }
 }
@@ -246,6 +249,10 @@ class ElnCalculator {
                 refMmol = (pureMass / limitingR.mw) / eq;
             } else if (limitingR.volume !== undefined && limitingR.volume !== null && limitingR.volume !== 0 && limitingR.molarity) {
                 refMmol = (limitingR.volume * limitingR.molarity) / eq;
+            } else if (limitingR.volume !== undefined && limitingR.volume !== null && limitingR.volume !== 0 && limitingR.density && limitingR.mw) {
+                let mass = limitingR.volume * limitingR.density * 1000;
+                let pureMass = mass * ((limitingR.purity || 100) / 100);
+                refMmol = (pureMass / limitingR.mw) / eq;
             }
         }
 
@@ -296,18 +303,10 @@ export class SharedElnRenderer {
     }
 
     async renderElnBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml, stringifyYaml } = require('obsidian'); 
         
         const wrapper = el.createDiv();
-        wrapper.style.position = "relative"; 
-        wrapper.style.border = "1px solid var(--background-modifier-border)";
-        wrapper.style.padding = "45px 15px 15px 15px"; 
-        wrapper.style.borderRadius = "12px";
-        wrapper.style.backgroundColor = "var(--background-primary)";
-        wrapper.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.05)";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.width = "100%";
-        wrapper.innerHTML = `<h3 class="color-text-muted" style="text-align:center;">⏳ Calculating...</h3>`;
+        wrapper.setCssStyles({ position: "relative", border: "1px solid var(--background-modifier-border)", padding: "45px 15px 15px 15px", borderRadius: "12px", backgroundColor: "var(--background-primary)", boxShadow: "0 4px 12px rgba(0, 0, 0, 0.05)", fontFamily: "var(--font-interface)", width: "100%" });
+        setHtml(wrapper, `<h3 class="color-text-muted" style="text-align:center;">⏳ Calculating...</h3>`);
 
         try {
             const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match, p1) => {
@@ -326,7 +325,7 @@ export class SharedElnRenderer {
             if (!data.reactants) data.reactants = [];
             if (!data.products) data.products = [];
 
-            // Auto-heal missing MW (Silent, Fast)
+            // Auto-heal missing MW (Silent, Super Fast via OpenChemLib)
             for (const r of data.reactants) { 
                 const mwNum = Number(r.mw);
                 if (r.smiles && (isNaN(mwNum) || mwNum <= 0 || r.formula === 'Est.')) { 
@@ -349,7 +348,7 @@ export class SharedElnRenderer {
             const expCode = data.code || (currentFile ? currentFile.basename : "EXP");
             const filePrefix = expCode ? `${expCode.replace(/[/\\?%*:|"<>]/g, '-')}_` : "";
 
-            wrapper.innerHTML = '';
+            wrapper.empty();
 
             // --- INLINE EDITING LISTENER (TEXT CELLS) ---
             wrapper.addEventListener('dblclick', (e) => {
@@ -366,28 +365,24 @@ export class SharedElnRenderer {
                     const inputType = target.getAttribute('data-input-type') || 'number';
                     if (!key) return;
 
-                    const originalHTML = target.innerHTML;
+                    const originalNodes = Array.from(target.childNodes);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.innerHTML = '';
-                    target.style.padding = "4px"; 
+                    target.empty();
+                    target.setCssStyles({ padding: "4px" }); 
                     
                     const input = document.createElement('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    input.style.width = "100%";
-                    input.style.boxSizing = "border-box";
-                    input.style.padding = "4px 6px";
-                    input.style.border = "1px solid var(--interactive-accent)";
-                    input.style.borderRadius = "4px";
-                    input.style.background = "var(--background-primary)";
+                    input.setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: "1px solid var(--interactive-accent)", borderRadius: "4px", background: "var(--background-primary)" });
                     
                     target.appendChild(input);
                     input.focus();
 
                     const finishEdit = () => {
                         const newValStr = input.value.trim().replace(/,/g, '.'); 
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
@@ -410,7 +405,7 @@ export class SharedElnRenderer {
                                     else yamlObj[key] = valToSave;
                                 } else {
                                     if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!] = {};
+                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
                                     
                                     if (valToSave === undefined) { delete yamlObj[type!][idx][key]; } 
                                     else {
@@ -427,37 +422,32 @@ export class SharedElnRenderer {
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                                 
-                                setTimeout(() => {
+                                window.setTimeout(() => {
                                     view.editor.scrollTo(scrollInfo.left, scrollInfo.top);
                                     view.editor.setCursor(cursor);
                                 }, 15);
                                 
-                            } catch (err) { target.innerHTML = originalHTML; target.style.padding = "10px"; }
-                        } else { target.innerHTML = originalHTML; target.style.padding = "10px"; }
+                            } catch (err) { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
+                        } else { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                     };
 
                     input.onblur = finishEdit;
                     input.onkeydown = (ev) => { 
                         if (ev.key === 'Enter') input.blur(); 
-                        else if (ev.key === 'Escape') { target.innerHTML = originalHTML; target.style.padding = "10px"; }
+                        else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                     };
                 }
             });
 
             // --- ACTION BAR ---
             const actionBar = wrapper.createDiv();
-            actionBar.style.position = "absolute"; actionBar.style.top = "8px"; actionBar.style.right = "10px";
-            actionBar.style.display = "flex"; actionBar.style.gap = "5px"; actionBar.style.zIndex = "10";
-            actionBar.style.flexWrap = "wrap"; actionBar.style.justifyContent = "flex-end";
+            actionBar.setCssStyles({ position: "absolute", top: "8px", right: "10px", display: "flex", gap: "5px", zIndex: "10", flexWrap: "wrap", justifyContent: "flex-end" });
 
             const createBtn = (text: string, title: string, onClick: (e?: MouseEvent) => void) => {
                 const btn = actionBar.createDiv();
-                btn.innerHTML = text; btn.title = title; btn.style.cursor = "pointer";
-                btn.style.fontSize = "11px"; btn.style.padding = "4px 8px";
-                btn.style.backgroundColor = "var(--background-secondary)"; btn.style.border = "1px solid var(--background-modifier-border)";
-                btn.style.color = "var(--text-normal)"; btn.style.borderRadius = "4px";
-                btn.onmouseover = () => btn.style.backgroundColor = "var(--background-modifier-hover)";
-                btn.onmouseout = () => btn.style.backgroundColor = "var(--background-secondary)";
+                setHtml(btn, text); btn.title = title; btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 8px", backgroundColor: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", color: "var(--text-normal)", borderRadius: "4px" });
+                btn.onmouseover = () => btn.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
+                btn.onmouseout = () => btn.setCssStyles({ backgroundColor: "var(--background-secondary)" });
                 btn.onclick = onClick; return btn;
             };
 
@@ -547,7 +537,6 @@ export class SharedElnRenderer {
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     if (!info) return;
-                    const { parseYaml, stringifyYaml } = require('obsidian');
                     const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                     try { const yamlObj = parseYaml(blockText); mutate(yamlObj); view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0}); } catch (err) {}
                 };
@@ -564,7 +553,7 @@ export class SharedElnRenderer {
                 if (!e) return;
                 const menu = new Menu();
                 menu.addItem((item) => item.setTitle("🕒 Insert Current Time").setIcon("clock").onClick(() => {
-                    const time = window.moment().format("HH:mm"); appendSmart(`**[${time}]:** `, "Procedure");
+                    const time = moment().format("HH:mm"); appendSmart(`**[${time}]:** `, "Procedure");
                 }));
                 menu.addItem((item) => item.setTitle("🧪 Aqueous Workup (EtOAc)").setIcon("beaker").onClick(() => {
                     appendSmart(`The reaction mixture was quenched with saturated aqueous NaHCO3 and extracted with EtOAc (3x). The combined organic layers were washed with brine, dried over anhydrous Na2SO4, filtered, and concentrated in vacuo.`, "Procedure");
@@ -577,7 +566,7 @@ export class SharedElnRenderer {
 
             createBtn("📷 Photo", "Add Photo", () => {
                 takeStandardPhoto(async (buffer, ext) => {
-                    const filename = `${filePrefix}Photo_${window.moment().format("HHmmss")}.${ext}`;
+                    const filename = `${filePrefix}Photo_${moment().format("HHmmss")}.${ext}`;
                     const link = await saveMediaFile(this.plugin.app, buffer, this.plugin.settings.mediaSavePath, filename);
                     appendSmart(`\n![[${link}]]\n`, "Photo"); new Notice(`Added ${filename}`);
                 });
@@ -585,7 +574,7 @@ export class SharedElnRenderer {
 
             createBtn("🧪 TLC", "Add Digital TLC", () => {
                 new TlcModal(this.plugin.app, async (pngData, rfData) => {
-                    const filename = `${filePrefix}TLC_${window.moment().format("HHmmss")}.png`;
+                    const filename = `${filePrefix}TLC_${moment().format("HHmmss")}.png`;
                     const link = await saveMediaFile(this.plugin.app, pngData, this.plugin.settings.mediaSavePath, filename);
                     let md = `\n![[${link}]]\n\n| Spot | $R_f$ |\n|---|---|\n`;
                     rfData.forEach((s, i) => md += `| ${i+1} | **${s.rf.toFixed(2)}** |\n`);
@@ -729,27 +718,27 @@ export class SharedElnRenderer {
             
             // CLEAN INLINE EDITABLE TABLE CELLS
             const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number' | 'text' = 'number', customHtml?: string, extraStyles: string = "") => {
-                let innerHTML = customHtml !== undefined ? customHtml : '-';
+                let cellHtml = customHtml !== undefined ? customHtml : '-';
                 let colorStyle = ""; 
                 let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
 
                 if (customHtml === undefined) {
                     if (inputType === 'text') {
-                        innerHTML = val ? val : '-';
+                        cellHtml = val ? val : '-';
                     } else {
                         const numVal = Number(val);
-                        if (!isNaN(numVal) && numVal > 0) { innerHTML = numVal.toFixed(2); } 
-                        else { innerHTML = '-'; if (key === 'mw') colorStyle = "color: var(--text-error); font-weight: bold;"; }
+                        if (!isNaN(numVal) && numVal > 0) { cellHtml = numVal.toFixed(2); } 
+                        else { cellHtml = '-'; if (key === 'mw') colorStyle = "color: var(--text-error); font-weight: bold;"; }
                     }
                 }
-                return `<td class="eln-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit text" style="padding: 10px; cursor: text; transition: background 0.2s; ${colorStyle} ${extraStyles}">${innerHTML}</td>`;
+                return `<td class="eln-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit text" style="padding: 10px; cursor: text; transition: background 0.2s; ${colorStyle} ${extraStyles}">${cellHtml}</td>`;
             };
 
             html += `<h4 style="margin-bottom: 10px; margin-top: 0;">Reactants</h4>
                 <div style="width: 100%; overflow-x: auto; margin-bottom: 30px;">
                 <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; min-width: 650px;">
                     <tr style="background-color: ${thColor}; border-bottom: 2px solid var(--background-modifier-border);">
-                        <th style="padding: 10px;">Type</th><th style="padding: 10px;">Eq</th><th style="padding: 10px;">Structure</th><th style="padding: 10px;">Name</th><th style="padding: 10px;">MW</th><th style="padding: 10px;">n [mmol]</th><th style="padding: 10px;">Purity/Conc.</th><th style="padding: 10px;">m [mg]</th><th style="padding: 10px;">V [ml]</th>
+                        <th style="padding: 10px;">Type</th><th style="padding: 10px;">Eq</th><th style="padding: 10px;">Structure</th><th style="padding: 10px;">Name</th><th style="padding: 10px;">MW</th><th style="padding: 10px;">n [mmol]</th><th style="padding: 10px;">Purity/Conc.</th><th style="padding: 10px;">Density</th><th style="padding: 10px;">m [mg]</th><th style="padding: 10px;">V [ml]</th>
                     </tr>`;
             data.reactants.forEach((r: any, i: number) => {
                 let concStr = "-";
@@ -770,6 +759,7 @@ export class SharedElnRenderer {
                     ${makeEditableTd('reactants', i, 'mw', r.mw, 'number', undefined, "color:var(--text-muted);")}
                     ${makeEditableTd('reactants', i, 'mmol', r.mmol, 'number')}
                     ${makeEditableTd('reactants', i, concKey, concVal, 'number', concStr, "color:var(--text-muted);")}
+                    ${makeEditableTd('reactants', i, 'density', r.density, 'number', undefined, "color:var(--text-muted);")}
                     ${makeEditableTd('reactants', i, 'mass', r.mass, 'number')}
                     ${makeEditableTd('reactants', i, 'volume', r.volume, 'number')}
                 </tr>`;
@@ -806,31 +796,26 @@ export class SharedElnRenderer {
             });
             html += `</table></div>`;
             
-            // Inject styling for editable cells hover effect
-            const styleBlock = document.createElement("style");
-            styleBlock.innerHTML = `.eln-editable:hover { background-color: var(--background-modifier-hover); }`;
-            wrapper.appendChild(styleBlock);
 
             const contentDiv = document.createElement("div");
-            contentDiv.innerHTML = html;
+            setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
             // --- ATTACH KETCHER/API STRUCTURES ---
             const attachStructure = (parent: HTMLElement, smiles: string, type: 'reactants'|'products', index: number, w: number, h: number) => {
-                parent.style.width = `${w}px`; parent.style.height = `${h}px`; parent.style.cursor = "pointer"; parent.title = "Double-click to edit structure"; parent.innerHTML = "⏳";
+                parent.setCssStyles({ width: `${w}px` }); parent.setCssStyles({ height: `${h}px` }); parent.setCssStyles({ cursor: "pointer" }); parent.title = "Double-click to edit structure"; parent.setText("⏳");
                 
-                requestAnimationFrame(async () => {
+                window.requestAnimationFrame(async () => {
                     const renderEl = await this.plugin.api.renderStructure(smiles, w, h);
                     parent.empty();
-                    if (renderEl) { renderEl.style.maxWidth = '100%'; renderEl.style.maxHeight = '100%'; parent.appendChild(renderEl); } 
-                    else { parent.innerHTML = "❌"; }
+                    if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); parent.appendChild(renderEl); } 
+                    else { parent.setText("❌"); }
                 });
 
                 parent.addEventListener("contextmenu", (e) => {
                     if (smiles) {
                         try {
-                            const { showChemicalContextMenu } = require('./SharedContextMenu');
-                            if (showChemicalContextMenu) showChemicalContextMenu(this.plugin, e, smiles);
+                                                        if (showChemicalContextMenu) showChemicalContextMenu(this.plugin, e, smiles);
                         } catch(err) {}
                     }
                 });
@@ -845,7 +830,6 @@ export class SharedElnRenderer {
                     // FINALLY, CALL THE NEW SAFE API TO FIX THE CRASH!
                     this.plugin.api.ketcher.openEditor(smiles || "", "smiles", (newData: string, isFile: boolean, newFormat: string) => {
                         if (newFormat === "ket") { new Notice("ELN tables only support SMILES."); return; }
-                        const { parseYaml, stringifyYaml } = require('obsidian');
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
                             const yamlObj = parseYaml(blockText);
@@ -860,14 +844,14 @@ export class SharedElnRenderer {
 
             data.reactants.forEach((r: any, i: number) => {
                 const schemeEl = contentDiv.querySelector(`#eln_${uniqueId}_r_scheme_${i}`);
-                if (schemeEl) attachStructure(schemeEl as HTMLElement, r.smiles, 'reactants', i, 110, 110);
+                if (schemeEl) attachStructure(schemeEl as HTMLElement, r.smiles, 'reactants', i, 110, 100);
                 const tableEl = contentDiv.querySelector(`#eln_${uniqueId}_r_table_${i}`);
                 if (tableEl) attachStructure(tableEl as HTMLElement, r.smiles, 'reactants', i, 90, 90);
             });
             
             data.products.forEach((p: any, i: number) => {
                 const schemeEl = contentDiv.querySelector(`#eln_${uniqueId}_p_scheme_${i}`);
-                if (schemeEl) attachStructure(schemeEl as HTMLElement, p.smiles, 'products', i, 110, 110);
+                if (schemeEl) attachStructure(schemeEl as HTMLElement, p.smiles, 'products', i, 110, 100);
                 const tableEl = contentDiv.querySelector(`#eln_${uniqueId}_p_table_${i}`);
                 if (tableEl) attachStructure(tableEl as HTMLElement, p.smiles, 'products', i, 90, 90);
             });
@@ -928,7 +912,7 @@ export class SharedElnRenderer {
                     optHtml += `</table></div>`;
                     
                     const optDiv = document.createElement("div");
-                    optDiv.innerHTML = optHtml;
+                    setHtml(optDiv, optHtml);
                     wrapper.appendChild(optDiv);
                 }
             }
@@ -936,7 +920,7 @@ export class SharedElnRenderer {
             return wrapper;
 
         } catch (err: any) {
-            wrapper.innerHTML = `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>ELN Formatting Error:</b><br>${err.message}</div>`;
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>ELN Formatting Error:</b><br>${err.message}</div>`);
             return wrapper;
         }
     }
@@ -950,7 +934,6 @@ export class ElnGalleryRenderer {
     constructor(plugin: any) { this.plugin = plugin; }
     
     async renderGalleryBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml } = require('obsidian');
         const match = source.match(/path:\s*['"]?(.*?)['"]?(?:\n|$)/);
         const folderPath = match ? match[1].trim() : "";
         
@@ -965,7 +948,7 @@ export class ElnGalleryRenderer {
         const searchInput = header.createEl("input", { type: "search", placeholder: "Search experiments...", attr: { style: "width: 250px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--background-modifier-border); background: var(--background-primary);" } });
 
         const container = el.createDiv({ cls: "chem-gallery-container" });
-        container.style.display = "grid"; container.style.gridTemplateColumns = "repeat(auto-fill, minmax(140px, 1fr))"; container.style.gap = "15px"; container.style.padding = "5px 0";
+        container.setCssStyles({ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "15px", padding: "5px 0" });
 
         const cards: { el: HTMLElement, text: string }[] = [];
         let renderCount = 0;
@@ -1007,36 +990,34 @@ export class ElnGalleryRenderer {
                 renderCount++;
 
                 const card = container.createDiv({ cls: "chem-gallery-card" });
-                card.style.border = "1px solid var(--background-modifier-border)"; card.style.borderRadius = "8px"; card.style.padding = "10px";
-                card.style.display = "flex"; card.style.flexDirection = "column"; card.style.alignItems = "center";
-                card.style.backgroundColor = "var(--background-primary)"; card.style.cursor = "pointer"; card.style.boxShadow = "0 2px 8px rgba(0,0,0,0.05)";
-                card.onmouseover = () => card.style.borderColor = "var(--interactive-accent)";
-                card.onmouseout = () => card.style.borderColor = "var(--background-modifier-border)";
+                card.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: "var(--background-primary)", cursor: "pointer", boxShadow: "0 2px 8px rgba(0,0,0,0.05)" });
+                card.onmouseover = () => card.setCssStyles({ borderColor: "var(--interactive-accent)" });
+                card.onmouseout = () => card.setCssStyles({ borderColor: "var(--background-modifier-border)" });
 
                 const previewWrapper = card.createDiv();
-                previewWrapper.style.width = "100%"; previewWrapper.style.height = "100px"; previewWrapper.style.display = "flex"; previewWrapper.style.justifyContent = "center"; previewWrapper.style.alignItems = "center";
+                previewWrapper.setCssStyles({ width: "100%", height: "100px", display: "flex", justifyContent: "center", alignItems: "center" });
                 
                 const label = card.createDiv();
                 label.textContent = yamlObj.code || file.basename;
-                label.style.fontSize = "12px"; label.style.marginTop = "10px"; label.style.textAlign = "center"; label.style.wordBreak = "break-word"; label.style.color = "var(--text-normal)"; label.style.fontWeight = "500";
+                label.setCssStyles({ fontSize: "12px", marginTop: "10px", textAlign: "center", wordBreak: "break-word", color: "var(--text-normal)", fontWeight: "500" });
 
                 cards.push({ el: card, text: searchableText });
                 card.onclick = () => this.plugin.app.workspace.getLeaf(false).openFile(file);
 
                 if (!dataToRender) {
-                    previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">No Structure</span>`;
+                    setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">No Structure</span>`);
                     continue;
                 }
 
-                previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">⏳</span>`;
+                setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">⏳</span>`);
 
-                requestAnimationFrame(async () => {
+                window.requestAnimationFrame(async () => {
                     try {
                         const previewEl = await this.plugin.api.renderStructure(dataToRender, 120, 100);
                         previewWrapper.empty();
-                        if (previewEl) { previewEl.style.maxWidth = '100%'; previewEl.style.maxHeight = '100%'; previewWrapper.appendChild(previewEl); } 
-                        else { previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`; }
-                    } catch(e) { previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`; } 
+                        if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
+                        else { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); }
+                    } catch(e) { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
                 });
             } catch(e) {}
         }
@@ -1044,13 +1025,12 @@ export class ElnGalleryRenderer {
         countLabel.textContent = `${renderCount} experiments`;
         searchInput.addEventListener("input", (e: any) => {
             const query = e.target.value.toLowerCase(); let visibleCount = 0;
-            cards.forEach(c => { if (c.text.includes(query)) { c.el.style.display = "flex"; visibleCount++; } else { c.el.style.display = "none"; } });
+            cards.forEach(c => { if (c.text.includes(query)) { c.el.setCssStyles({ display: "flex" }); visibleCount++; } else { c.el.setCssStyles({ display: "none" }); } });
             countLabel.textContent = `${visibleCount} / ${renderCount} experiments`;
         });
     }
 
     async renderChemGallery(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml } = require('obsidian');
         const match = source.match(/path:\s*['"]?(.*?)['"]?(?:\n|$)/);
         const folderPath = match ? match[1].trim() : "";
         if (!folderPath) { el.createEl("div", { text: "⚠️ Please specify a folder path", cls: "color-text-error" }); return; }
@@ -1059,7 +1039,7 @@ export class ElnGalleryRenderer {
 
         const files = (folder as any).children.filter((f: any) => f instanceof TFile && f.extension.toLowerCase() === 'md');
         const container = el.createDiv({ cls: "chem-gallery-container" });
-        container.style.display = "grid"; container.style.gridTemplateColumns = "repeat(auto-fill, minmax(140px, 1fr))"; container.style.gap = "15px"; container.style.padding = "5px 0";
+        container.setCssStyles({ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "15px", padding: "5px 0" });
 
         for (const file of files) {
             const content = await this.plugin.app.vault.cachedRead(file);
@@ -1072,27 +1052,25 @@ export class ElnGalleryRenderer {
             if (!dataToRender) continue;
 
             const card = container.createDiv({ cls: "chem-gallery-card" });
-            card.style.border = "1px solid var(--background-modifier-border)"; card.style.borderRadius = "8px"; card.style.padding = "10px";
-            card.style.display = "flex"; card.style.flexDirection = "column"; card.style.alignItems = "center";
-            card.style.backgroundColor = "var(--background-primary)"; card.style.cursor = "pointer"; card.style.boxShadow = "0 2px 8px rgba(0,0,0,0.05)";
+            card.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: "var(--background-primary)", cursor: "pointer", boxShadow: "0 2px 8px rgba(0,0,0,0.05)" });
             
             const previewWrapper = card.createDiv();
-            previewWrapper.style.width = "100%"; previewWrapper.style.height = "100px"; previewWrapper.style.display = "flex"; previewWrapper.style.justifyContent = "center"; previewWrapper.style.alignItems = "center";
-            previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">⏳</span>`;
+            previewWrapper.setCssStyles({ width: "100%", height: "100px", display: "flex", justifyContent: "center", alignItems: "center" });
+            setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">⏳</span>`);
             
             const label = card.createDiv();
             label.textContent = file.basename;
-            label.style.fontSize = "12px"; label.style.marginTop = "10px"; label.style.textAlign = "center"; label.style.wordBreak = "break-word"; label.style.color = "var(--text-normal)"; label.style.fontWeight = "500";
+            label.setCssStyles({ fontSize: "12px", marginTop: "10px", textAlign: "center", wordBreak: "break-word", color: "var(--text-normal)", fontWeight: "500" });
 
             card.onclick = () => this.plugin.app.workspace.getLeaf(false).openFile(file);
 
-            requestAnimationFrame(async () => {
+            window.requestAnimationFrame(async () => {
                 try {
                     const previewEl = await this.plugin.api.renderStructure(dataToRender, 120, 100);
                     previewWrapper.empty();
-                    if (previewEl) { previewEl.style.maxWidth = '100%'; previewEl.style.maxHeight = '100%'; previewWrapper.appendChild(previewEl); } 
-                    else { previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`; }
-                } catch(e) { previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`; } 
+                    if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
+                    else { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); }
+                } catch(e) { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
             });
         }
     }
@@ -1102,7 +1080,6 @@ export class ElnGalleryRenderer {
 // CREATE BLANK EXPERIMENT HELPER
 // ------------------------------------------------------------------
 export async function createNewElnExperiment(app: App, code: string, folderPath: string = "", sectionsString: string = "TLC, LCMS, NMR") {
-    const { stringifyYaml } = require('obsidian');
     
     const baseCode = code.trim() || "Experiment";
     
@@ -1118,7 +1095,7 @@ export async function createNewElnExperiment(app: App, code: string, folderPath:
     };
     
     const yaml = stringifyYaml(defaultData);
-    const dateStr = window.moment().format("YYYY-MM-DD");
+    const dateStr = moment().format("YYYY-MM-DD");
     
     const sections = sectionsString.split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
     let analyticalDataStr = "";
@@ -1214,7 +1191,7 @@ export class CreateExperimentModal extends Modal {
         const create = btnRow.createEl("button", { text: "Create Template", cls: "mod-cta" });
         create.onclick = attemptSubmit;
 
-        setTimeout(() => {
+        window.setTimeout(() => {
             input.focus();
             input.select();
         }, 50);
@@ -1270,7 +1247,7 @@ export class CloneExperimentModal extends Modal {
             cloneData.code = code; cloneData.status = "Planned";
             if (cloneData.products) { cloneData.products.forEach((p: any) => { delete p.mass_isolated; delete p.yield; delete p.mmol_isolated; }); }
             
-            const { stringifyYaml } = require('obsidian'); const newYaml = stringifyYaml(cloneData);
+            const newYaml = stringifyYaml(cloneData);
             
             let currentSections = "## 📝 Procedure & Observations\n- \n\n## 🔬 Analytical Data\n- **TLC:**\n- **LCMS:**\n- **NMR:**";
             if (this.currentFile) {
@@ -1281,7 +1258,7 @@ export class CloneExperimentModal extends Modal {
 
             const template = `---
 tags: [experiment]
-date: ${window.moment().format("YYYY-MM-DD")}
+date: ${moment().format("YYYY-MM-DD")}
 ---
 
 \`\`\`eln\n${newYaml}\`\`\`\n\n${currentSections}`;
@@ -1297,7 +1274,7 @@ date: ${window.moment().format("YYYY-MM-DD")}
         input.addEventListener("keypress", (e: KeyboardEvent) => { if (e.key === "Enter") doClone(); });
         cloneBtn.onclick = () => doClone();
 
-        setTimeout(() => input.focus(), 50);
+        window.setTimeout(() => input.focus(), 50);
     }
     onClose() { this.contentEl.empty(); }
 }
@@ -1339,7 +1316,7 @@ export class ElnMetaEditorModal extends Modal {
         const reactSmilesList = parts[0].split('.').filter((s: string)=>s);
         const prodSmilesList = parts[parts.length-1].split('.').filter((s: string)=>s);
 
-        const newReactants = [];
+        const newReactants: any[] = [];
         for (const s of reactSmilesList) {
             const existing = this.data.reactants.find((r:any) => r.smiles === s);
             if (existing) newReactants.push(existing);
@@ -1349,7 +1326,7 @@ export class ElnMetaEditorModal extends Modal {
             }
         }
 
-        const newProducts = [];
+        const newProducts: any[] = [];
         for (const s of prodSmilesList) {
             const existing = this.data.products.find((p:any) => p.smiles === s);
             if (existing) newProducts.push(existing);
@@ -1429,7 +1406,7 @@ export class ElnMetaEditorModal extends Modal {
             
             if (type === 'reactants') {
                 const lrWrap = topWrap.createDiv({ attr: {style: "display: flex; align-items:center; gap: 4px; white-space:nowrap;"}});
-                const lrRadio = lrWrap.createEl("input", { type: "radio", name: "limiting_reagent", value: idx.toString() });
+                const lrRadio = lrWrap.createEl("input", { type: "radio", value: idx.toString(), attr: { name: "limiting_reagent" } });
                 if (item.is_limiting) lrRadio.checked = true;
                 lrRadio.onchange = () => { this.data.reactants.forEach((r:any) => r.is_limiting = false); item.is_limiting = true; this.render(); };
                 lrWrap.createEl("span", { text: "LIMITING", attr: {style: "background: var(--interactive-accent); color: var(--text-on-accent); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold;"}});
@@ -1485,7 +1462,7 @@ export class ElnMetaEditorModal extends Modal {
                         const cid = cidRes.json.IdentifierList.CID[0];
                         const ghsRes = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON?heading=GHS+Classification`);
                         const str = JSON.stringify(ghsRes.json);
-                        const emojis = [];
+                        const emojis: string[] = [];
                         if (str.includes("GHS01")) emojis.push("💣"); if (str.includes("GHS02")) emojis.push("🔥");
                         if (str.includes("GHS03") || str.includes("GHS04") || str.includes("GHS05")) emojis.push("🧪");
                         if (str.includes("GHS06")) emojis.push("☠️"); if (str.includes("GHS07")) emojis.push("⚠️");
@@ -1522,7 +1499,13 @@ export class ElnMetaEditorModal extends Modal {
             
             if (type === 'reactants') { 
                 makeNumInp('eq', 'Eq'); 
-                if (this.advancedMode) { makeNumInp('mmol', 'n(mmol)', () => { delete item.mass; delete item.volume; }); }
+                if (this.advancedMode) { 
+                    makeNumInp('mmol', 'n(mmol)', () => { delete item.mass; delete item.volume; }); 
+                    makeNumInp('purity', 'Purity(%)');
+                    makeNumInp('molarity', 'Conc.(M)');
+                    makeNumInp('density', 'Density(g/mL)');
+                    makeNumInp('volume', 'V(mL)', () => { delete item.mmol; delete item.mass; });
+                }
                 makeNumInp('mass', 'm(mg)', () => { delete item.mmol; delete item.volume; }); 
             } else { 
                 makeNumInp('eq', 'Eq'); 

@@ -1,5 +1,6 @@
 // SharedMedia.ts
 import { App, Modal, Notice, Platform } from 'obsidian';
+import { setHtml } from './utils';
 
 export async function saveMediaFile(app: App, arrayBuffer: ArrayBuffer, savePath: string, filename: string): Promise<string> {
     let path = savePath;
@@ -51,8 +52,7 @@ export class TlcModal extends Modal {
         contentEl.empty();
         
         if (Platform.isMobile) { 
-            this.modalEl.style.width = "100vw"; 
-            this.modalEl.style.height = "100vh"; 
+            this.modalEl.setCssStyles({ width: "100vw", height: "100vh" }); 
         }
 
         contentEl.createEl("h3", { text: "Digital TLC Calculator", attr: { style: "margin-top: 0; margin-bottom: 10px;" } });
@@ -68,19 +68,16 @@ export class TlcModal extends Modal {
         clearBtn.onclick = () => { this.spots = []; this.draw(); };
 
         const saveBtn = controls.createEl("button", { text: "Save", cls: "mod-cta", attr: {style:"margin-left:auto; padding: 4px 16px;"} });
-        saveBtn.style.display = "none";
+        saveBtn.setCssStyles({ display: "none" });
         saveBtn.onclick = () => this.exportAndSave();
 
         const instructions = contentEl.createDiv({ cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:10px; line-height: 1.3;"}});
-        instructions.innerHTML = "Upload an image. Drag the <b style='color:#4488ff'>Baseline</b> and <b style='color:#ff4444'>Solvent Front</b>. Click anywhere to add a spot.";
+        setHtml(instructions, "Upload an image. Drag the <b style='color:#4488ff'>Baseline</b> and <b style='color:#ff4444'>Solvent Front</b>. Click anywhere to add a spot.");
 
         const canvasWrapper = contentEl.createDiv({ attr: {style: "width:100%; height:65vh; overflow:hidden; position:relative; background:#1e1e1e; border-radius:8px;"}});
         
         this.canvas = canvasWrapper.createEl("canvas");
-        this.canvas.style.width = "100%"; 
-        this.canvas.style.height = "100%";
-        this.canvas.style.objectFit = "contain"; 
-        this.canvas.style.touchAction = "none"; // Required for dragging on mobile
+        this.canvas.setCssStyles({ width: "100%", height: "100%", objectFit: "contain", touchAction: "none" }); // Required for dragging on mobile
         this.ctx = this.canvas.getContext("2d")!;
 
         fileInput.onchange = (e: any) => {
@@ -105,7 +102,7 @@ export class TlcModal extends Modal {
                     this.baselineY = this.canvas.height * 0.85; 
                     this.frontY = this.canvas.height * 0.15;
                     this.spots = []; 
-                    saveBtn.style.display = "block"; 
+                    saveBtn.setCssStyles({ display: "block" }); 
                     this.draw();
                 };
                 this.img.src = event.target?.result as string;

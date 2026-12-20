@@ -1,5 +1,5 @@
 // ExcalidrawBridge.ts
-import { Notice, TFile, ItemView, setIcon, requestUrl } from 'obsidian';
+import { Notice, TFile, ItemView, setIcon, requestUrl, moment } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
 import { calculateMwOffline } from './SharedEln';
@@ -7,7 +7,9 @@ import { calculateMwOffline } from './SharedEln';
 export function initExcalidrawBridge(plugin: ChemEditPlugin) {
     plugin.registerEvent(plugin.app.workspace.on('layout-change', () => injectExcalidrawUI(plugin)));
     plugin.registerEvent(plugin.app.workspace.on('active-leaf-change', () => injectExcalidrawUI(plugin)));
-    setTimeout(() => injectExcalidrawUI(plugin), 1000);
+    plugin.app.workspace.onLayoutReady(() => window.setTimeout(() => injectExcalidrawUI(plugin), 1000));
+    // Remove injected toolbars when the plugin is disabled
+    plugin.register(() => document.querySelectorAll('.chemedit-excalidraw-tools').forEach(el => el.remove()));
 }
 
 function injectExcalidrawUI(plugin: ChemEditPlugin) {
@@ -23,7 +25,7 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
         toolsContainer = document.createElement('div');
         toolsContainer.className = 'chemedit-excalidraw-tools';
         
-        Object.assign(toolsContainer.style, {
+        (toolsContainer).setCssStyles({
             position: 'absolute',
             top: '80px',
             left: '16px',
@@ -48,7 +50,7 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
             const iconColor = isMain ? 'var(--text-normal)' : 'var(--text-muted)';
             const bgColor = isMain ? 'var(--background-modifier-active-hover)' : 'transparent';
 
-            Object.assign(btn.style, {
+            (btn).setCssStyles({
                 width: size, height: size, padding: '6px', borderRadius: '6px',
                 backgroundColor: bgColor, color: iconColor, border: '1px solid transparent',
                 cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -56,14 +58,10 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
             });
 
             btn.onmouseover = () => { 
-                btn.style.color = "var(--text-normal)"; 
-                btn.style.backgroundColor = "var(--background-modifier-hover)"; 
-                btn.style.borderColor = "var(--background-modifier-border)";
+                btn.setCssStyles({ color: "var(--text-normal)", backgroundColor: "var(--background-modifier-hover)", borderColor: "var(--background-modifier-border)" });
             };
             btn.onmouseout = () => { 
-                btn.style.color = iconColor; 
-                btn.style.backgroundColor = bgColor; 
-                btn.style.borderColor = "transparent";
+                btn.setCssStyles({ color: iconColor, backgroundColor: bgColor, borderColor: "transparent" });
             };
             btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onClick(); };
             toolsContainer.appendChild(btn);
@@ -79,11 +77,11 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
     if (!container.dataset.chemeditDblClick) {
         container.dataset.chemeditDblClick = "true";
         container.addEventListener('dblclick', (e) => {
-            const ea = plugin.app.plugins.plugins['obsidian-excalidraw-plugin']?.ea;
+            const ea = (plugin.app as any).plugins?.plugins?.['obsidian-excalidraw-plugin']?.ea;
             if (!ea) return;
             ea.setView(view);
 
-            setTimeout(() => {
+            window.setTimeout(() => {
                 const selected = ea.getViewSelectedElements();
                 if (selected.length === 1 && selected[0].type === "image") {
                     handleAction(plugin, view, 'draw', true, selected[0]);
@@ -94,7 +92,7 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
 }
 
 async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw'|'props'|'copy'|'web', isDblClick: boolean = false, targetEl: any = null) {
-    const ea = plugin.app.plugins.plugins['obsidian-excalidraw-plugin']?.ea;
+    const ea = (plugin.app as any).plugins?.plugins?.['obsidian-excalidraw-plugin']?.ea;
     if (!ea) { new Notice("Excalidraw API not found."); return; }
     ea.setView(view);
 
@@ -218,7 +216,7 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
                 if (savePath && !savePath.endsWith("/")) savePath += "/";
                 if (savePath && !plugin.app.vault.getAbstractFileByPath(savePath.slice(0,-1))) await plugin.app.vault.createFolder(savePath.slice(0,-1));
                 
-                const filename = `${savePath}Structure_${window.moment().format("YYYYMMDD_HHmmss")}.svg`;
+                const filename = `${savePath}Structure_${moment().format("YYYYMMDD_HHmmss")}.svg`;
                 const fileToEmbed = await plugin.app.vault.create(filename, newData);
                 
                 ea.clear();
@@ -232,7 +230,7 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
                     await ea.addElementsToView(true, false);
                 }
 
-                setTimeout(() => {
+                window.setTimeout(() => {
                     const elements = ea.getViewElements();
                     const el = elements[elements.length - 1]; 
                     if (el && el.type === "image") {

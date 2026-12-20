@@ -1,5 +1,6 @@
 // AnalyticalEln.ts
-import { App, MarkdownView, Notice } from 'obsidian';
+import { App, MarkdownView, Notice, parseYaml, stringifyYaml } from 'obsidian';
+import { setHtml, getMarkdownViewForPath } from './utils';
 
 export class AnalyticalCalculator {
     static calculate(data: any) {
@@ -111,21 +112,14 @@ export class AnalyticalElnRenderer {
     constructor(plugin: any) { this.plugin = plugin; }
 
     async renderAnalyticalBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml, stringifyYaml } = require('obsidian'); 
         
         const wrapper = el.createDiv();
         const themeColor = "#3b82f6"; 
         const bdColor = "var(--background-modifier-border)";
 
-        wrapper.style.position = "relative"; 
-        wrapper.style.border = `1px solid ${bdColor}`; 
-        wrapper.style.borderRadius = "12px";
-        wrapper.style.backgroundColor = "var(--background-primary)";
-        wrapper.style.padding = "20px";
-        wrapper.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.05)";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.width = "100%";
-        wrapper.style.marginBottom = "15px";
+        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
+        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "20px", boxShadow: "0 4px 12px rgba(0, 0, 0, 0.05)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
 
         try {
             const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match, p1) => {
@@ -156,9 +150,9 @@ export class AnalyticalElnRenderer {
             };
 
             const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number'|'text' = 'number', customHtml?: string, extraStyle="") => {
-                let innerHTML = customHtml !== undefined ? customHtml : (inputType === 'number' ? formatNum(val) : (val||'-'));
+                let cellHtml = customHtml !== undefined ? customHtml : (inputType === 'number' ? formatNum(val) : (val||'-'));
                 let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
-                return `<td class="ana-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 6px 10px; cursor: text; border-bottom: 1px solid ${bdColor}; ${extraStyle}">${innerHTML}</td>`;
+                return `<td class="ana-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 6px 10px; cursor: text; border-bottom: 1px solid ${bdColor}; ${extraStyle}">${cellHtml}</td>`;
             };
 
             const makeEditableRoot = (key: string, val: any, inputType = 'number', unit = "") => {
@@ -345,12 +339,9 @@ export class AnalyticalElnRenderer {
 
             html += `</div>`;
             
-            const styleBlock = document.createElement("style");
-            styleBlock.innerHTML = `.ana-editable:hover { background-color: rgba(59, 130, 246, 0.1); border-radius: 4px; }`;
-            wrapper.appendChild(styleBlock);
 
             const contentDiv = document.createElement("div");
-            contentDiv.innerHTML = html;
+            setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
             // Double-Click Inline Editing
@@ -366,27 +357,26 @@ export class AnalyticalElnRenderer {
                     const inputType = target.getAttribute('data-input-type') || 'number';
                     if (!key) return;
 
-                    const originalHTML = target.innerHTML;
+                    const originalNodes = Array.from(target.childNodes);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.innerHTML = ''; 
+                    target.empty(); 
                     
                     const input = document.createElement('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    Object.assign(input.style, { width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
+                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
                     
                     target.appendChild(input); input.focus();
 
                     const finishEdit = () => {
                         const newValStr = input.value.trim().replace(/,/g, '.'); 
-                        const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
-                            const { parseYaml, stringifyYaml } = require('obsidian');
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -398,7 +388,7 @@ export class AnalyticalElnRenderer {
                                     if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
                                 } else {
                                     if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!] = {};
+                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
                                     if (valToSave === undefined) delete yamlObj[type!][idx][key];
                                     else yamlObj[type!][idx][key] = valToSave;
                                 }
@@ -406,12 +396,12 @@ export class AnalyticalElnRenderer {
                                 yamlObj = AnalyticalCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.innerHTML = originalHTML; }
-                        } else { target.innerHTML = originalHTML; }
+                            } catch (err) { target.replaceChildren(...originalNodes); }
+                        } else { target.replaceChildren(...originalNodes); }
                     };
 
                     input.onblur = finishEdit;
-                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { target.innerHTML = originalHTML; } };
+                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); } };
                 }
             });
 
@@ -428,7 +418,6 @@ export class AnalyticalElnRenderer {
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     
                     if (view && info) {
-                        const { parseYaml, stringifyYaml } = require('obsidian');
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
                             let yamlObj = parseYaml(blockText);
@@ -443,7 +432,7 @@ export class AnalyticalElnRenderer {
             return wrapper;
 
         } catch (err: any) {
-            wrapper.innerHTML = `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Analytical ELN Error:</b><br>${err.message}</div>`;
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Analytical ELN Error:</b><br>${err.message}</div>`);
             return wrapper;
         }
     }

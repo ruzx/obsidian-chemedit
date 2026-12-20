@@ -3,6 +3,8 @@ import { Menu, Notice, requestUrl } from 'obsidian';
 import { AddToLibraryModal, addCompoundToLibrary, calculateMwOffline } from './SharedEln';
 import { addCompoundToLibrary as addCompoundToDatabase } from './SharedBase';
 import { ChemDataEngine } from './ChemDataEngine';
+import { predictNmrText } from './NmrView';
+import { Mol3DModal, copyStructurePng, copyStructureSvg } from './Mol3D';
 
 export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
     
@@ -96,6 +98,27 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                     }
                 }
             } catch(err) { new Notice("Error fetching properties."); }
+        });
+    });
+
+    menu.addItem((item) => {
+        item.setTitle("View in 3D (offline)").setIcon("rotate-3d").onClick(() => {
+            new Mol3DModal(plugin.app, smiles, '', plugin.app.workspace.getActiveFile()?.path ?? '').open();
+        });
+    });
+    menu.addItem((item) => {
+        item.setTitle(`Copy image as PNG (${plugin.settings?.pngScale ?? 4}×)`).setIcon("image").onClick(() => copyStructurePng(smiles, plugin.settings?.pngScale ?? 4));
+    });
+    menu.addItem((item) => {
+        item.setTitle("Copy image as SVG").setIcon("file-image").onClick(() => copyStructureSvg(smiles));
+    });
+
+    menu.addItem((item) => {
+        item.setTitle("Copy predicted NMR (offline)").setIcon("activity").onClick(async () => {
+            try {
+                await navigator.clipboard.writeText(await predictNmrText(smiles));
+                new Notice("Predicted ¹H/¹³C NMR copied");
+            } catch (err) { new Notice("Could not predict NMR for this structure."); }
         });
     });
 

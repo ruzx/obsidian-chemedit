@@ -1,5 +1,5 @@
 // CanvasBridge.ts
-import { Notice, TFile, ItemView, setIcon, requestUrl } from 'obsidian';
+import { Notice, TFile, ItemView, setIcon, requestUrl, moment } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
 import { calculateMwOffline } from './SharedEln';
@@ -7,7 +7,9 @@ import { calculateMwOffline } from './SharedEln';
 export function initCanvasBridge(plugin: ChemEditPlugin) {
     plugin.registerEvent(plugin.app.workspace.on('layout-change', () => injectCanvasUI(plugin)));
     plugin.registerEvent(plugin.app.workspace.on('active-leaf-change', () => injectCanvasUI(plugin)));
-    setTimeout(() => injectCanvasUI(plugin), 1000);
+    plugin.app.workspace.onLayoutReady(() => window.setTimeout(() => injectCanvasUI(plugin), 1000));
+    // Remove injected toolbars when the plugin is disabled
+    plugin.register(() => document.querySelectorAll('.chemedit-canvas-tools').forEach(el => el.remove()));
 }
 
 function injectCanvasUI(plugin: ChemEditPlugin) {
@@ -24,7 +26,7 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
         toolsContainer.className = 'chemedit-canvas-tools';
         
         // POSITIONING: Top Left, perfectly clear of native Canvas tools
-        Object.assign(toolsContainer.style, {
+        (toolsContainer).setCssStyles({
             position: 'absolute',
             top: '70px',
             left: '16px',
@@ -49,21 +51,17 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
             const iconColor = isMain ? 'var(--text-normal)' : 'var(--text-muted)';
             const bgColor = isMain ? 'var(--background-modifier-active-hover)' : 'transparent';
 
-            Object.assign(btn.style, {
+            (btn).setCssStyles({
                 width: size, height: size, padding: '6px', borderRadius: '6px',
                 backgroundColor: bgColor, color: iconColor, border: '1px solid transparent',
                 cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s'
             });
 
             btn.onmouseover = () => { 
-                btn.style.color = "var(--text-normal)"; 
-                btn.style.backgroundColor = "var(--background-modifier-hover)"; 
-                btn.style.borderColor = "var(--background-modifier-border)";
+                btn.setCssStyles({ color: "var(--text-normal)", backgroundColor: "var(--background-modifier-hover)", borderColor: "var(--background-modifier-border)" });
             };
             btn.onmouseout = () => { 
-                btn.style.color = iconColor; 
-                btn.style.backgroundColor = bgColor; 
-                btn.style.borderColor = "transparent";
+                btn.setCssStyles({ color: iconColor, backgroundColor: bgColor, borderColor: "transparent" });
             };
             btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onClick(); };
             toolsContainer.appendChild(btn);
@@ -81,7 +79,7 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
             const canvas = (view as any).canvas;
             if (!canvas) return;
             
-            setTimeout(() => {
+            window.setTimeout(() => {
                 const selectedNodes = Array.from(canvas.selection);
                 if (selectedNodes.length === 1) {
                     const node = selectedNodes[0] as any;
@@ -210,7 +208,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                 }
 
                 // FORCE OBSIDIAN CANVAS CACHE BUST
-                setTimeout(() => {
+                window.setTimeout(() => {
                     if (nodeToUpdate.nodeEl) {
                         const imgEls = nodeToUpdate.nodeEl.querySelectorAll('img');
                         imgEls.forEach((img: HTMLImageElement) => {
@@ -233,11 +231,11 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                 if (savePath && !savePath.endsWith("/")) savePath += "/";
                 if (savePath && !plugin.app.vault.getAbstractFileByPath(savePath.slice(0,-1))) await plugin.app.vault.createFolder(savePath.slice(0,-1));
                 
-                const filename = `${savePath}Structure_${window.moment().format("YYYYMMDD_HHmmss")}.svg`;
+                const filename = `${savePath}Structure_${moment().format("YYYYMMDD_HHmmss")}.svg`;
                 const fileToEmbed = await plugin.app.vault.create(filename, newData);
                 
                 // Wait for Obsidian to register the file
-                await new Promise(r => setTimeout(r, 200));
+                await new Promise(r => window.setTimeout(r, 200));
                 
                 if (nodeToUpdate && nodeToUpdate.text !== undefined) {
                     const posX = nodeToUpdate.x; const posY = nodeToUpdate.y;

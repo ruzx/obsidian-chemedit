@@ -1,8 +1,9 @@
 // ChemNavigator.ts
-import { ItemView, WorkspaceLeaf, TFile, Notice, setIcon, requestUrl } from 'obsidian';
+import { ItemView, WorkspaceLeaf, TFile, Notice, setIcon, requestUrl, parseYaml, moment } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { calculateMwOffline, getCompoundLibrary } from './SharedEln';
 import { ChemDataEngine } from './ChemDataEngine';
+import { setHtml, appendHtml } from './utils';
 
 export const CHEM_NAVIGATOR_VIEW_TYPE = "chem-navigator-view";
 
@@ -49,12 +50,10 @@ export class ChemNavigatorView extends ItemView {
     async onOpen() {
         this.loadLayout();
 
-        const container = this.containerEl.children[1];
+        const container = this.containerEl.children[1] as HTMLElement;
         container.empty();
         container.addClass('chem-navigator-view');
-        container.style.padding = "0"; 
-        container.style.display = "flex";
-        container.style.flexDirection = "column";
+        container.setCssStyles({ padding: "0", display: "flex", flexDirection: "column" });
 
         // 1. HEADER
         this.headerPanel = container.createDiv({ attr: { style: "display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); flex-shrink: 0; z-index: 2;" }});
@@ -72,7 +71,6 @@ export class ChemNavigatorView extends ItemView {
         // 2. TAB BAR
         this.tabBar = container.createDiv({ attr: { style: "display: flex; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); padding: 0 10px; flex-shrink: 0; z-index: 2;" }});
         
-        // RESTORED ALL TABS
         const tabs = [
             { id: 'context', icon: 'microscope', tooltip: 'Active Context' },
             { id: 'projects', icon: 'folder-tree', tooltip: 'Projects Tree' },
@@ -105,9 +103,9 @@ export class ChemNavigatorView extends ItemView {
         // Initialize Context Widget DOMs
         this.contextLayout.forEach(w => {
             const card = document.createElement("div");
-            Object.assign(card.style, { display: "flex", flexDirection: "column", background: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "12px", boxShadow: "0 1px 3px rgba(0,0,0,0.02)" });
+            (card).setCssStyles({ display: "flex", flexDirection: "column", background: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "12px", boxShadow: "0 1px 3px rgba(0,0,0,0.02)" });
             const cardHeader = card.createDiv({ attr: { style: "font-weight: 700; color: var(--text-normal); font-size: 13px; margin-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 6px;" }});
-            cardHeader.innerHTML = w.title;
+            setHtml(cardHeader, w.title);
             const content = card.createDiv({ attr: { style: "display: flex; flex-direction: column; gap: 8px;" }});
             this.widgets[w.id] = card;
             this.widgetContents[w.id] = content;
@@ -118,29 +116,25 @@ export class ChemNavigatorView extends ItemView {
     }
 
     // ========================================================================
-    // LAYOUT & SETTINGS (Only applies to Context Tab)
+    // LAYOUT & SETTINGS
     // ========================================================================
     private updateTabStyles() {
         Array.from(this.tabBar.children).forEach((child: any) => {
-            child.style.borderBottomColor = 'transparent';
-            child.style.color = 'var(--text-muted)';
+            child.setCssStyles({ borderBottomColor: 'transparent', color: 'var(--text-muted)' });
         });
         const activeBtn = this.tabBar.querySelector(`#nav-tab-${this.activeTab}`) as HTMLElement;
         if (activeBtn) {
-            activeBtn.style.borderBottomColor = 'var(--interactive-accent)';
-            activeBtn.style.color = 'var(--interactive-accent)';
+            activeBtn.setCssStyles({ borderBottomColor: 'var(--interactive-accent)', color: 'var(--interactive-accent)' });
         }
         
         const settingsBtn = this.headerPanel.querySelector('button[title="Configure Context Layout"]') as HTMLElement;
-        if (settingsBtn) settingsBtn.style.display = this.activeTab === 'context' ? 'flex' : 'none';
+        if (settingsBtn) settingsBtn.setCssStyles({ display: this.activeTab === 'context' ? 'flex' : 'none' });
         
         if (this.activeTab !== 'context') {
             this.isSettingsOpen = false;
-            this.settingsPanel.style.display = 'none';
+            this.settingsPanel.setCssStyles({ display: 'none' });
         }
     }
-
-    // Replace the loadLayout and saveLayout functions at approx line ~135 with:
 
     private loadLayout() {
         try {
@@ -176,7 +170,7 @@ export class ChemNavigatorView extends ItemView {
 
     private toggleSettings() {
         this.isSettingsOpen = !this.isSettingsOpen;
-        this.settingsPanel.style.display = this.isSettingsOpen ? "flex" : "none";
+        this.settingsPanel.setCssStyles({ display: this.isSettingsOpen ? "flex" : "none" });
         if (this.isSettingsOpen) this.renderSettingsUI();
     }
 
@@ -198,10 +192,10 @@ export class ChemNavigatorView extends ItemView {
             left.createSpan({ text: w.title, attr: { style: `font-size: 12px; font-weight: 500; ${!w.visible ? "color: var(--text-muted); text-decoration: line-through;" : "color: var(--text-normal);"}` }});
 
             const right = row.createDiv({ attr: { style: "display: flex; gap: 4px;" }});
-            const upBtn = right.createEl("button", { text: "▲", attr: { style: "padding: 2px 6px; font-size: 10px; height: 20px;", disabled: i === 0 ? true : undefined }});
+            const upBtn = right.createEl("button", { text: "▲", attr: { style: "padding: 2px 6px; font-size: 10px; height: 20px;", ...(i === 0 ? { disabled: true } : {}) }});
             upBtn.onclick = () => this.swapWidget(i, i - 1);
             
-            const dnBtn = right.createEl("button", { text: "▼", attr: { style: "padding: 2px 6px; font-size: 10px; height: 20px;", disabled: i === this.contextLayout.length - 1 ? true : undefined }});
+            const dnBtn = right.createEl("button", { text: "▼", attr: { style: "padding: 2px 6px; font-size: 10px; height: 20px;", ...(i === this.contextLayout.length - 1 ? { disabled: true } : {}) }});
             dnBtn.onclick = () => this.swapWidget(i, i + 1);
         });
     }
@@ -244,14 +238,14 @@ export class ChemNavigatorView extends ItemView {
         Object.values(this.widgetContents).forEach(w => w.empty());
         
         if (!file || file.extension !== 'md') {
-            this.widgetContents['preview'].innerHTML = `<div style="padding: 15px; text-align: center; color: var(--text-muted); font-size: 12px; font-style: italic;">Open a chemical note to load context.</div>`;
+            setHtml(this.widgetContents['preview'], `<div style="padding: 15px; text-align: center; color: var(--text-muted); font-size: 12px; font-style: italic;">Open a chemical note to load context.</div>`);
             return;
         }
 
         const chemData = await this.extractChemistryFromNote(file);
 
         if (!chemData || chemData.smilesList.length === 0) {
-            this.widgetContents['preview'].innerHTML = `<div style="padding: 10px; color: var(--text-muted); font-size: 12px; font-style: italic; display:flex; align-items:center; gap:6px; border: 1px dashed var(--background-modifier-border); border-radius: 8px;"><span style="color:var(--text-accent);">📄</span> ${file.basename} (No chemistry)</div>`;
+            setHtml(this.widgetContents['preview'], `<div style="padding: 10px; color: var(--text-muted); font-size: 12px; font-style: italic; display:flex; align-items:center; gap:6px; border: 1px dashed var(--background-modifier-border); border-radius: 8px;"><span style="color:var(--text-accent);">📄</span> ${file.basename} (No chemistry)</div>`);
             return;
         }
 
@@ -262,25 +256,25 @@ export class ChemNavigatorView extends ItemView {
         if (this.widgetContents['preview']) {
             this.widgetContents['preview'].createDiv({ text: `🔬 ${chemData.name}`, attr: { style: "font-size: 13px; font-weight: bold; color: var(--text-accent); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" }});
             const previewWrapper = this.widgetContents['preview'].createDiv({ attr: { style: "width: 100%; height: 160px; background: var(--background-primary); border-radius: 8px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--background-modifier-border); box-shadow: inset 0 0 5px rgba(0,0,0,0.02);" }});
-            previewWrapper.innerHTML = `⏳`;
-            requestAnimationFrame(async () => {
+            previewWrapper.setText(`⏳`);
+            window.requestAnimationFrame(async () => {
                 const renderEl = await this.plugin.api.renderStructure(targetSmiles, 240, 150);
                 previewWrapper.empty();
-                if (renderEl) { renderEl.style.maxWidth='100%'; renderEl.style.maxHeight='100%'; previewWrapper.appendChild(renderEl); } else previewWrapper.innerHTML = `❌`;
+                if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(renderEl); } else previewWrapper.setText(`❌`);
             });
         }
 
-        // 📦 WIDGET: STOCK & LIBRARY CHECK (OPTIMIZED)
+        // 📦 WIDGET: STOCK & LIBRARY CHECK
         if (this.widgetContents['stock']) {
             const body = this.widgetContents['stock'];
             const checkBtn = body.createEl("button", { text: "🔍 Check Inventory & Library", attr: { style: "width: 100%; font-size: 11px; padding: 4px; height: 26px;" }});
             
             checkBtn.onclick = async () => {
-                body.innerHTML = `<span style="color:var(--text-muted); font-size:11px;">Checking inventory... ⏳</span>`;
+                setHtml(body, `<span style="color:var(--text-muted); font-size:11px;">Checking inventory... ⏳</span>`);
                 
-                setTimeout(async () => {
+                window.setTimeout(async () => {
                     const invFiles = this.getInventoryFiles();
-                    let foundInInv = null;
+                    let foundInInv: { file: TFile, loc: any, amt: any } | null = null;
                     
                     for (const f of invFiles) {
                         const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
@@ -295,14 +289,14 @@ export class ChemNavigatorView extends ItemView {
 
                     body.empty();
                     if (foundInInv) {
-                        body.createDiv({ innerHTML: `✅ <b>In Inventory</b>`, attr: { style: "font-size:12px; color:var(--text-success); margin-bottom:4px;" }});
+                        setHtml(body.createDiv({ attr: { style: "font-size:12px; color:var(--text-success); margin-bottom:4px;" } }), `✅ <b>In Inventory</b>`);
                         body.createDiv({ text: `📍 ${foundInInv.loc} | ⚖️ ${foundInInv.amt}`, attr: { style: "font-size:11px; color:var(--text-normal); cursor:pointer;", title: "Click to open" }}).onclick = () => this.app.workspace.getLeaf(false).openFile(foundInInv.file);
                     } else {
-                        body.createDiv({ innerHTML: `❌ <b>Not in Inventory</b>`, attr: { style: "font-size:12px; color:var(--text-muted); margin-bottom:4px;" }});
+                        setHtml(body.createDiv({ attr: { style: "font-size:12px; color:var(--text-muted); margin-bottom:4px;" } }), `❌ <b>Not in Inventory</b>`);
                     }
 
                     if (foundInLib) {
-                        body.createDiv({ innerHTML: `📚 <b>In Library</b> (${foundInLib.name})`, attr: { style: "font-size:12px; color:var(--text-accent); margin-top:6px;" }});
+                        setHtml(body.createDiv({ attr: { style: "font-size:12px; color:var(--text-accent); margin-top:6px;" } }), `📚 <b>In Library</b> (${foundInLib.name})`);
                     } else {
                         const addBtn = body.createEl("button", { text: "+ Add to Library", attr: { style: "margin-top:6px; font-size:10px; height:22px; width:max-content;" }});
                         addBtn.onclick = () => {
@@ -323,22 +317,22 @@ export class ChemNavigatorView extends ItemView {
                 const props = ChemDataEngine.getPropertiesFromSmiles(smiles.split(' |')[0].trim());
                 const mwProps = await calculateMwOffline(smiles, this.plugin);
 
-                box.innerHTML = `
+                setHtml(box, `
                     <div style="font-weight: 700; color: var(--text-accent); margin-bottom: 6px; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 4px; display: flex; justify-content: space-between;">
                         <span>${title}</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; margin-bottom: 2px;"><span style="color: var(--text-muted);">Formula:</span><span style="font-weight: 600; color: var(--text-normal);">${mwProps.formula}</span></div>
                     <div style="display: flex; justify-content: space-between; margin-bottom: 2px;"><span style="color: var(--text-muted);">Exact Mass:</span><span style="font-weight: 600; color: var(--text-normal);">${mwProps.mw.toFixed(2)}</span></div>
-                `;
+                `);
 
                 if (props && props.logp) {
-                    box.innerHTML += `
+                    appendHtml(box, `
                         <div style="display: flex; justify-content: space-between; margin-bottom: 2px;"><span style="color: var(--text-muted);">LogP:</span><span style="font-weight: 600; color: var(--text-normal);">${props.logp.toFixed(2)}</span></div>
                         <div style="display: flex; justify-content: space-between; margin-bottom: 2px;"><span style="color: var(--text-muted);">TPSA:</span><span style="font-weight: 600; color: var(--text-normal);">${props.tpsa.toFixed(2)}</span></div>
                         <div style="display: flex; justify-content: space-between; margin-bottom: 2px;"><span style="color: var(--text-muted);">H-Bond (D/A):</span><span style="font-weight: 600; color: var(--text-normal);">${props.hbd} / ${props.hba}</span></div>
-                    `;
+                    `);
                     if (props.alerts && props.alerts !== "None") {
-                        box.innerHTML += `<div style="margin-top: 6px; padding: 4px; background: #fde0df; border: 1px solid #f40724; border-radius: 4px; color: #f40724; font-weight: bold; text-align: center;">⚠️ ${props.alerts}</div>`;
+                        appendHtml(box, `<div style="margin-top: 6px; padding: 4px; background: #fde0df; border: 1px solid #f40724; border-radius: 4px; color: #f40724; font-weight: bold; text-align: center;">⚠️ ${props.alerts}</div>`);
                     }
                 }
             };
@@ -378,8 +372,8 @@ export class ChemNavigatorView extends ItemView {
             const makeWebLink = (text: string, urlTemplate: string) => {
                 if (!urlTemplate) return;
                 const a = webGrid.createEl("a", { text, href: "#", attr: { style: "font-size: 11px; font-weight: 500; color: var(--text-accent); text-decoration: none;" }});
-                a.onmouseover = () => a.style.textDecoration = 'underline';
-                a.onmouseout = () => a.style.textDecoration = 'none';
+                a.onmouseover = () => a.setCssStyles({ textDecoration: 'underline' });
+                a.onmouseout = () => a.setCssStyles({ textDecoration: 'none' });
                 a.onclick = (e) => { e.preventDefault(); window.open(urlTemplate.replace(/\{\{smiles\}\}/gi, encodeURIComponent(targetSmiles)), '_blank'); };
             };
             makeWebLink("PubChem", this.plugin.settings.contextUrl1);
@@ -387,35 +381,29 @@ export class ChemNavigatorView extends ItemView {
             makeWebLink("NMRium", this.plugin.settings.contextUrl3);
         }
 
-        // 🕸️ WIDGET: NETWORK (AUTO-RUN WITH THREAD YIELDING)
+        // 🕸️ WIDGET: NETWORK (THREAD YIELDING OPTIMIZED)
         if (this.widgetContents['network']) {
             const body = this.widgetContents['network'];
             if (isEln && chemData.data) {
-                body.innerHTML = `<div style="font-size: 11px; color: var(--text-muted); text-align: center;">Scanning pathway... ⏳</div>`;
+                setHtml(body, `<div style="font-size: 11px; color: var(--text-muted); text-align: center;">Scanning pathway... ⏳</div>`);
                 
-                // Track the current file to prevent race conditions if user clicks away fast
                 const currentFilePath = file.path;
                 
-                // Yield thread to let the rest of Obsidian UI update instantly
-                setTimeout(async () => {
-                    // Abort if user clicked another file while we were waiting
+                window.setTimeout(async () => {
                     if (this.app.workspace.getActiveFile()?.path !== currentFilePath) return;
                     
                     try {
                         const connections = await this.buildFullSequence(file, chemData.data);
-                        
-                        // Abort if user clicked away during the async parse
                         if (this.app.workspace.getActiveFile()?.path !== currentFilePath) return;
-                        
                         this.renderVerticalSequenceMap(body, connections.sequence, connections.samestep, file, chemData.data);
                     } catch (e) {
                         if (this.app.workspace.getActiveFile()?.path === currentFilePath) {
-                            body.innerHTML = `<div style="text-align: center; color: var(--text-error); font-size: 11px;">Error scanning map.</div>`;
+                            setHtml(body, `<div style="text-align: center; color: var(--text-error); font-size: 11px;">Error scanning map.</div>`);
                         }
                     }
                 }, 150); 
             } else {
-                body.innerHTML = `<div style="padding: 10px; text-align: center; color: var(--text-muted); font-size: 11px; font-style: italic;">Requires an ELN experiment block.</div>`;
+                setHtml(body, `<div style="padding: 10px; text-align: center; color: var(--text-muted); font-size: 11px; font-style: italic;">Requires an ELN experiment block.</div>`);
             }
         }
     }
@@ -424,7 +412,6 @@ export class ChemNavigatorView extends ItemView {
     // FAST SEQUENCE ENGINE (Fortified & Directory Constrained)
     // ========================================================================
     
-    // OPTIMIZED: Only checks files inside the ELN directory, or falls back to fast cache check
     private getElnFiles(): TFile[] {
         const elnDir = this.plugin.settings.elnDirectory;
         return this.app.vault.getMarkdownFiles().filter(f => {
@@ -439,7 +426,6 @@ export class ChemNavigatorView extends ItemView {
         });
     }
 
-    // OPTIMIZED: Only checks frontmatter cache, NO file reads!
     private getInventoryFiles(): TFile[] {
         return this.app.vault.getMarkdownFiles().filter(f => {
             const cache = this.app.metadataCache.getFileCache(f);
@@ -456,43 +442,46 @@ export class ChemNavigatorView extends ItemView {
         const files = this.getElnFiles();
         const allExp: any[] = [];
         const normalize = (s: string) => s?.split(' |')[0].trim() || "";
-        const { parseYaml } = require('obsidian');
 
-        for (const f of files) {
-            // Fast skip the current file, we already have its data parsed
-            if (f.path === currentFile.path) continue;
+        // OPTIMIZATION: Process files in chunks to yield thread and prevent UI freeze
+        const CHUNK_SIZE = 50;
+        for (let i = 0; i < files.length; i += CHUNK_SIZE) {
+            const chunk = files.slice(i, i + CHUNK_SIZE);
+            await new Promise(resolve => window.setTimeout(resolve, 0));
 
-            const content = await this.app.vault.cachedRead(f);
-            const elnMatch = content.match(/```eln\s*\n([\s\S]*?)\n```/);
-            if (!elnMatch) continue;
+            for (const f of chunk) {
+                if (f.path === currentFile.path) continue;
 
-            try {
-                // Ultra-lightweight string cleaning before parsing
-                const safeSource = elnMatch[1].replace(/smiles:\s*(.*)$/gm, (m:any, p1:string) => {
-                    let s = p1.trim(); if (!s) return m;
-                    const cMatch = s.match(/(\s+#.*)$/); if (cMatch) s = s.substring(0, s.length - cMatch[1].length).trim();
-                    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.substring(1, s.length - 1);
-                    return `smiles: '${s.replace(/\\"/g, '"').replace(/'/g, "''")}'`;
-                });
-                
-                const data = parseYaml(safeSource);
-                const limitingR = normalize(data.reactants?.find((r:any)=>r.is_limiting)?.smiles || data.reactants?.[0]?.smiles);
-                const mainP = normalize(data.products?.[0]?.smiles);
-                
-                if (limitingR || mainP) {
-                    allExp.push({ 
-                        file: f, 
-                        code: data.code || f.basename, 
-                        rSmi: limitingR, 
-                        pSmi: mainP, 
-                        yieldNum: parseFloat(data.products?.[0]?.yield) || 0, 
-                        yieldStr: data.products?.[0]?.yield ? `${data.products[0].yield}%` : '-' 
+                const content = await this.app.vault.cachedRead(f);
+                const elnMatch = content.match(/```eln\s*\n([\s\S]*?)\n```/);
+                if (!elnMatch) continue;
+
+                try {
+                    const safeSource = elnMatch[1].replace(/smiles:\s*(.*)$/gm, (m:any, p1:string) => {
+                        let s = p1.trim(); if (!s) return m;
+                        const cMatch = s.match(/(\s+#.*)$/); if (cMatch) s = s.substring(0, s.length - cMatch[1].length).trim();
+                        if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.substring(1, s.length - 1);
+                        return `smiles: '${s.replace(/\\"/g, '"').replace(/'/g, "''")}'`;
                     });
-                }
-            } catch(e) {}
+                    
+                    const data = parseYaml(safeSource);
+                    const limitingR = normalize(data.reactants?.find((r:any)=>r.is_limiting)?.smiles || data.reactants?.[0]?.smiles);
+                    const mainP = normalize(data.products?.[0]?.smiles);
+                    
+                    if (limitingR || mainP) {
+                        allExp.push({ 
+                            file: f, 
+                            code: data.code || f.basename, 
+                            rSmi: limitingR, 
+                            pSmi: mainP, 
+                            yieldNum: parseFloat(data.products?.[0]?.yield) || 0, 
+                            yieldStr: data.products?.[0]?.yield ? `${data.products[0].yield}%` : '-' 
+                        });
+                    }
+                } catch(e) {}
+            }
         }
 
-        // Add current file to the pool
         const rSmi = normalize(currentExpData?.reactants?.find((r:any)=>r.is_limiting)?.smiles || currentExpData?.reactants?.[0]?.smiles);
         const pSmi = normalize(currentExpData?.products?.[0]?.smiles);
         const currentExp = { 
@@ -549,11 +538,11 @@ export class ChemNavigatorView extends ItemView {
                 const rNode = mapWrapper.createDiv({ attr: { style: `width: 110px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px; display: flex; flex-direction: column; align-items: center;` }});
                 rNode.createDiv({ text: "Starting Material", attr: { style: "font-size: 9px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; text-align: center;" }});
                 const rPrev = rNode.createDiv({ attr: { style: "width: 90px; height: 60px; display: flex; align-items: center; justify-content: center; background: var(--background-secondary); border-radius: 4px;" }});
-                rPrev.innerHTML = `⏳`;
-                requestAnimationFrame(async () => {
+                rPrev.setText(`⏳`);
+                window.requestAnimationFrame(async () => {
                     const rEl = await this.plugin.api.renderStructure(reactantSmi, 90, 60);
                     rPrev.empty();
-                    if (rEl) { rEl.style.maxWidth='100%'; rEl.style.maxHeight='100%'; rPrev.appendChild(rEl); } else rPrev.innerHTML = `❌`;
+                    if (rEl) { rEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); rPrev.appendChild(rEl); } else rPrev.setText(`❌`);
                 });
                 drawArrowDown(mapWrapper);
             }
@@ -576,16 +565,16 @@ export class ChemNavigatorView extends ItemView {
             if (exp.yieldStr && exp.yieldStr !== '-') subHeader.createDiv({ text: exp.yieldStr, attr: { style: "font-size: 10px; font-weight: bold; color: var(--text-success);" }});
 
             const preview = node.createDiv({ attr: { style: "width: 120px; height: 80px; display: flex; align-items: center; justify-content: center; background: var(--background-secondary); border-radius: 4px; border: 1px solid var(--background-modifier-border);" }});
-            preview.innerHTML = `⏳`;
+            preview.setText(`⏳`);
 
-            requestAnimationFrame(async () => {
+            window.requestAnimationFrame(async () => {
                 const renderEl = await this.plugin.api.renderStructure(exp.pSmi, 120, 80);
                 preview.empty();
-                if (renderEl) { renderEl.style.maxWidth='100%'; renderEl.style.maxHeight='100%'; preview.appendChild(renderEl); } else preview.innerHTML = `❌`;
+                if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); preview.appendChild(renderEl); } else preview.setText(`❌`);
             });
 
-            node.onmouseover = () => node.style.transform = "scale(1.03)";
-            node.onmouseout = () => node.style.transform = "scale(1)";
+            node.onmouseover = () => node.setCssStyles({ transform: "scale(1.03)" });
+            node.onmouseout = () => node.setCssStyles({ transform: "scale(1)" });
             node.onclick = () => { if (!isActive) this.app.workspace.getLeaf(false).openFile(exp.file); };
 
             if (index < sequence.length - 1) drawArrowDown(mapWrapper);
@@ -598,8 +587,8 @@ export class ChemNavigatorView extends ItemView {
                 const row = variantList.createDiv({ attr: { style: "display: flex; justify-content: space-between; padding: 6px 10px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 6px; cursor: pointer; transition: 0.2s; font-size: 11px;" }});
                 row.createEl("span", { text: item.code, attr: { style: "font-weight: 600; color: var(--text-normal);" }});
                 row.createEl("span", { text: item.yieldStr, attr: { style: "font-weight: bold; color: var(--text-success);" }});
-                row.onmouseover = () => { row.style.borderColor = "var(--interactive-accent)"; row.style.transform = "translateX(2px)"; };
-                row.onmouseout = () => { row.style.borderColor = "var(--background-modifier-border)"; row.style.transform = "translateX(0)"; };
+                row.onmouseover = () => { row.setCssStyles({ borderColor: "var(--interactive-accent)", transform: "translateX(2px)" }); };
+                row.onmouseout = () => { row.setCssStyles({ borderColor: "var(--background-modifier-border)", transform: "translateX(0)" }); };
                 row.onclick = () => this.app.workspace.getLeaf(false).openFile(item.file);
             });
         }
@@ -625,7 +614,7 @@ export class ChemNavigatorView extends ItemView {
         }
 
         if (projects.size === 0) {
-            treeContainer.innerHTML = `<div style="color: var(--text-muted); font-size: 12px; font-style: italic; padding: 20px; border: 1px dashed var(--background-modifier-border); border-radius: 8px; text-align: center;">No ELN experiments found in your ELN Directory setting.</div>`;
+            setHtml(treeContainer, `<div style="color: var(--text-muted); font-size: 12px; font-style: italic; padding: 20px; border: 1px dashed var(--background-modifier-border); border-radius: 8px; text-align: center;">No ELN experiments found in your ELN Directory setting.</div>`);
             return;
         }
 
@@ -645,7 +634,7 @@ export class ChemNavigatorView extends ItemView {
             
             projHeader.onclick = (e) => {
                 if ((e.target as HTMLElement).tagName.toLowerCase() === 'button') return;
-                listContainer.style.display = listContainer.style.display === 'none' ? 'flex' : 'none';
+                listContainer.setCssStyles({ display: listContainer.style.display === 'none' ? 'flex' : 'none' });
             };
 
             mapBtn.onclick = async () => {
@@ -664,8 +653,8 @@ export class ChemNavigatorView extends ItemView {
 
             expList.sort((a,b) => a.basename.localeCompare(b.basename)).forEach(f => {
                 const item = listContainer.createDiv({ text: `📄 ${f.basename}`, attr: { style: "padding: 4px 8px; font-size: 12px; color: var(--text-muted); cursor: pointer; border-radius: 4px;" }});
-                item.onmouseover = () => item.style.backgroundColor = "var(--background-modifier-hover)";
-                item.onmouseout = () => item.style.backgroundColor = "transparent";
+                item.onmouseover = () => item.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
+                item.onmouseout = () => item.setCssStyles({ backgroundColor: "transparent" });
                 item.onclick = () => this.app.workspace.getLeaf(false).openFile(f);
             });
         }
@@ -691,7 +680,7 @@ export class ChemNavigatorView extends ItemView {
         const searchInp = header.createEl("input", { type: "search", placeholder: "Search reagents...", attr: { style: "width: 100%; font-size: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--background-modifier-border);" }});
         
         const grid = this.contentArea.createDiv({ attr: { style: "display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 15px; padding-bottom: 20px;" }});
-        grid.innerHTML = `<div style="color:var(--text-muted); font-size:12px; text-align:center; grid-column: 1/-1;">Loading...</div>`;
+        setHtml(grid, `<div style="color:var(--text-muted); font-size:12px; text-align:center; grid-column: 1/-1;">Loading...</div>`);
         
         const lib = await getCompoundLibrary(this.plugin);
         grid.empty();
@@ -702,8 +691,8 @@ export class ChemNavigatorView extends ItemView {
             
             const trashBtn = card.createEl("button", { text: "🗑️", attr: { title: "Remove from Library", style: "position: absolute; top: 4px; right: 4px; background: var(--background-secondary-alt); border: 1px solid var(--background-modifier-border); border-radius: 4px; padding: 2px 4px; font-size: 10px; display: none;" }});
             
-            card.onmouseover = () => { card.style.borderColor = "var(--interactive-accent)"; card.style.transform = "translateY(-2px)"; trashBtn.style.display = "block"; };
-            card.onmouseout = () => { card.style.borderColor = "var(--background-modifier-border)"; card.style.transform = "translateY(0)"; trashBtn.style.display = "none"; };
+            card.onmouseover = () => { card.setCssStyles({ borderColor: "var(--interactive-accent)", transform: "translateY(-2px)" }); trashBtn.setCssStyles({ display: "block" }); };
+            card.onmouseout = () => { card.setCssStyles({ borderColor: "var(--background-modifier-border)", transform: "translateY(0)" }); trashBtn.setCssStyles({ display: "none" }); };
             
             trashBtn.onclick = async (e) => {
                 e.stopPropagation();
@@ -720,12 +709,12 @@ export class ChemNavigatorView extends ItemView {
             };
 
             const preview = card.createDiv({ attr: { style: "width: 100px; height: 80px; display: flex; align-items: center; justify-content: center; background: var(--background-primary); border-radius: 4px;" }});
-            preview.innerHTML = "⏳";
+            preview.setText("⏳");
             
-            requestAnimationFrame(async () => {
+            window.requestAnimationFrame(async () => {
                 const el = await this.plugin.api.renderStructure(c.smiles, 100, 80);
                 preview.empty();
-                if(el) { el.style.maxWidth='100%'; el.style.maxHeight='100%'; preview.appendChild(el); } else preview.innerHTML = "❌";
+                if(el) { el.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); preview.appendChild(el); } else preview.setText("❌");
             });
 
             card.createDiv({ text: c.name, attr: { title: c.name, style: "font-size: 11px; font-weight: 600; text-align: center; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; color: var(--text-normal);" }});
@@ -734,11 +723,11 @@ export class ChemNavigatorView extends ItemView {
             cards.push({ el: card, text: `${c.name} ${c.smiles}`.toLowerCase() });
         });
 
-        if (cards.length === 0) grid.innerHTML = `<span style="color:var(--text-muted); font-size:12px; font-style:italic; grid-column: 1/-1; text-align:center;">Library empty.</span>`;
+        if (cards.length === 0) setHtml(grid, `<span style="color:var(--text-muted); font-size:12px; font-style:italic; grid-column: 1/-1; text-align:center;">Library empty.</span>`);
 
         searchInp.addEventListener('input', (e: any) => {
             const query = e.target.value.toLowerCase();
-            cards.forEach(c => { c.el.style.display = c.text.includes(query) ? "flex" : "none"; });
+            cards.forEach(c => { c.el.setCssStyles({ display: c.text.includes(query) ? "flex" : "none" }); });
         });
     }
 
@@ -752,7 +741,6 @@ export class ChemNavigatorView extends ItemView {
         const list = this.contentArea.createDiv({ attr: { style: "display: flex; flex-direction: column; gap: 8px;" }});
         const invFiles = this.getInventoryFiles();
 
-        // Optimized rendering relies completely on frontmatter, NO cachedRead()
         const renderList = (query: string) => {
             list.empty();
             let count = 0;
@@ -766,12 +754,12 @@ export class ChemNavigatorView extends ItemView {
                 
                 const searchStr = `${name} ${loc} ${cas}`.toLowerCase();
                 if (query && !searchStr.includes(query)) continue;
-                if (count > 100) break; // Limit rendering for speed
+                if (count > 100) break; 
                 count++;
 
                 const item = list.createDiv({ attr: { style: "display: flex; flex-direction: column; padding: 10px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 6px; cursor: pointer; font-size: 11px; transition: 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.02);" }});
-                item.onmouseover = () => item.style.borderColor = "var(--interactive-accent)";
-                item.onmouseout = () => item.style.borderColor = "var(--background-modifier-border)";
+                item.onmouseover = () => item.setCssStyles({ borderColor: "var(--interactive-accent)" });
+                item.onmouseout = () => item.setCssStyles({ borderColor: "var(--background-modifier-border)" });
                 item.onclick = () => this.app.workspace.getLeaf(false).openFile(f);
                 
                 item.createDiv({ text: name, attr: { style: "font-weight: 700; font-size: 13px; color: var(--text-accent); margin-bottom: 4px;" }});
@@ -780,7 +768,7 @@ export class ChemNavigatorView extends ItemView {
                 metaRow.createSpan({ text: `📍 ${loc}` });
                 metaRow.createSpan({ text: `⚖️ ${amt}`, attr: { style: "font-weight: bold; color: var(--text-normal);" }});
             }
-            if (count === 0) list.innerHTML = `<span style="color:var(--text-muted); font-size:12px; font-style:italic;">No inventory found. Create notes inside an Inventory folder or add \`tags: [inventory]\`.</span>`;
+            if (count === 0) setHtml(list, `<span style="color:var(--text-muted); font-size:12px; font-style:italic;">No inventory found. Create notes inside an Inventory folder or add \`tags: [inventory]\`.</span>`);
         };
 
         searchInp.oninput = (e: any) => renderList(e.target.value.toLowerCase());
@@ -788,48 +776,60 @@ export class ChemNavigatorView extends ItemView {
     }
 
     // ========================================================================
-    // TAB: SEARCH (Vault Text & Structure Search - FIX: ALL FILES)
+    // TAB: SEARCH (Vault Text & Structure Search - Optimized with Chunking)
     // ========================================================================
     private async renderSearchTab() {
         const header = this.contentArea.createDiv({ attr: { style: "display:flex; flex-direction:column; gap:10px; margin-bottom: 10px;" }});
         const textInp = header.createEl("input", { type: "search", placeholder: "Search the ENTIRE vault...", attr: { style: "width: 100%; font-size: 12px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--background-modifier-border);" }});
         
-        // REPLACED SUBSTRUCTURE SEARCH WITH FULL-WIDTH EXACT MATCH
-        const exactBtn = header.createEl("button", { text: "⬡ Structure Match (Entire Vault)", cls: "mod-cta", attr: { style: "width: 100%; height: 32px; font-size: 11px;" }});
+        const exactBtn = header.createEl("button", { text: "⬡ Substructure Match (Entire Vault)", cls: "mod-cta", attr: { style: "width: 100%; height: 32px; font-size: 11px;" }});
         const resultsDiv = this.contentArea.createDiv({ attr: { style: "display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding-bottom: 20px;" }});
 
         const performSearch = async (mode: 'text'|'exact', query: string) => {
             resultsDiv.empty();
-            resultsDiv.innerHTML = `<div style="text-align:center; font-size:12px; color: var(--text-accent); margin-top: 20px;">Scanning entire vault... ⏳<br><span style="font-size: 10px; color: var(--text-muted);">(Large vaults may take a few seconds)</span></div>`;
+            setHtml(resultsDiv, `<div style="text-align:center; font-size:12px; color: var(--text-accent); margin-top: 20px;">Scanning entire vault... ⏳<br><span style="font-size: 10px; color: var(--text-muted);">(Yielding thread to keep UI responsive)</span></div>`);
             
-            // FIX: ALWAYS SEARCH ALL MARKDOWN FILES
             const files = this.app.vault.getMarkdownFiles();
             const matches: any[] = [];
             
-            for (const f of files) {
-                const chemData = await this.extractChemistryFromNote(f);
-                if (!chemData) continue;
+            // OPTIMIZATION: Chunking to prevent UI freezing
+            const CHUNK_SIZE = 50; 
+            for (let i = 0; i < files.length; i += CHUNK_SIZE) {
+                const chunk = files.slice(i, i + CHUNK_SIZE);
+                
+                // Yield to main thread (prevents UI from freezing!)
+                await new Promise(resolve => window.setTimeout(resolve, 0)); 
 
-                let isMatch = false;
+                for (const f of chunk) {
+                    const chemData = await this.extractChemistryFromNote(f);
+                    if (!chemData) continue;
 
-                if (mode === 'text') {
-                    const searchStr = `${f.basename} ${chemData.name} ${chemData.smilesList.join(' ')}`.toLowerCase();
-                    if (searchStr.includes(query.toLowerCase())) isMatch = true;
-                } else if (mode === 'exact') {
-                    const queryCanonical = this.plugin.api.data.molToSmiles(query) || query;
-                    for (const s of chemData.smilesList) {
-                         if (s.includes(query) || (this.plugin.api.data.molToSmiles(s) === queryCanonical && queryCanonical !== "")) {
-                             isMatch = true; break;
-                         }
+                    let isMatch = false;
+
+                    if (mode === 'text') {
+                        const searchStr = `${f.basename} ${chemData.name} ${chemData.smilesList.join(' ')}`.toLowerCase();
+                        if (searchStr.includes(query.toLowerCase())) isMatch = true;
+                    } else if (mode === 'exact') {
+                        // Performs both exact smiles match AND substructure search
+                        const queryCanonical = this.plugin.api.data.molToSmiles(query) || query;
+                        for (const s of chemData.smilesList) {
+                            if (s.includes(query) || (this.plugin.api.data.molToSmiles(s) === queryCanonical && queryCanonical !== "")) {
+                                isMatch = true; 
+                                break;
+                            } else if (this.plugin.api.data.isSubstructureMatch(s, query)) {
+                                isMatch = true; 
+                                break;
+                            }
+                        }
                     }
-                }
 
-                if (isMatch) matches.push({ file: f, name: chemData.name, type: chemData.type });
+                    if (isMatch) matches.push({ file: f, name: chemData.name, type: chemData.type });
+                }
             }
 
             resultsDiv.empty();
             if (matches.length === 0) {
-                resultsDiv.innerHTML = `<div style="text-align:center; font-size:12px; color:var(--text-muted); margin-top: 20px;">No matches found.</div>`;
+                setHtml(resultsDiv, `<div style="text-align:center; font-size:12px; color:var(--text-muted); margin-top: 20px;">No matches found.</div>`);
             } else {
                 resultsDiv.createDiv({ text: `Found ${matches.length} matching notes:`, attr: { style: "font-size: 11px; font-weight: bold; color: var(--text-success); margin-bottom: 8px;" }});
                 matches.forEach(m => {
@@ -839,8 +839,8 @@ export class ChemNavigatorView extends ItemView {
                     const badgeColor = m.type === 'eln' ? 'var(--text-accent)' : m.type === 'inventory' ? 'var(--text-warning)' : 'var(--text-muted)';
                     item.createSpan({ text: m.type.toUpperCase(), attr: { style: `color: ${badgeColor}; font-size: 9px; font-weight: bold; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--background-modifier-border); background: var(--background-primary);` }});
                     
-                    item.onmouseover = () => item.style.borderColor = "var(--interactive-accent)";
-                    item.onmouseout = () => item.style.borderColor = "var(--background-modifier-border)";
+                    item.onmouseover = () => item.setCssStyles({ borderColor: "var(--interactive-accent)" });
+                    item.onmouseout = () => item.setCssStyles({ borderColor: "var(--background-modifier-border)" });
                     item.onclick = () => this.app.workspace.getLeaf(false).openFile(m.file);
                 });
             }
@@ -859,14 +859,14 @@ export class ChemNavigatorView extends ItemView {
         
         const genPlanBtn = mapBox.createEl("button", { text: "🎯 Create New Synthesis Plan", cls: "mod-cta", attr: { style: "width: 100%; height: 28px; font-size: 12px;" }});
         genPlanBtn.onclick = async () => {
-            const file = await this.app.vault.create(`Synthesis Plan ${window.moment().format("HHmmss")}.md`, `---\ntags: [dashboard]\n---\n# New Synthesis Plan\n\n\`\`\`synthesis-plan\n\n\`\`\`\n`);
+            const file = await this.app.vault.create(`Synthesis Plan ${moment().format("HHmmss")}.md`, `---\ntags: [dashboard]\n---\n# New Synthesis Plan\n\n\`\`\`synthesis-plan\n\n\`\`\`\n`);
             this.app.workspace.getLeaf(false).openFile(file);
         };
 
         const genMapBtn = mapBox.createEl("button", { text: "🗺️ Create Folder Map Dashboard", attr: { style: "width: 100%; height: 28px; font-size: 12px;" }});
         genMapBtn.onclick = async () => {
             const folder = this.plugin.settings.elnDirectory || "";
-            const file = await this.app.vault.create(`Synthesis Map ${window.moment().format("HHmmss")}.md`, `---\ntags: [dashboard]\n---\n# Synthesis Map\n\n\`\`\`synthesis-map\npath: ${folder}\n\`\`\`\n`);
+            const file = await this.app.vault.create(`Synthesis Map ${moment().format("HHmmss")}.md`, `---\ntags: [dashboard]\n---\n# Synthesis Map\n\n\`\`\`synthesis-map\npath: ${folder}\n\`\`\`\n`);
             this.app.workspace.getLeaf(false).openFile(file);
         };
 
@@ -895,13 +895,13 @@ export class ChemNavigatorView extends ItemView {
                 if (!smi) { try { const res = await fetcher(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(name)}/property/IsomericSMILES/JSON`); if(res) smi = res.json.PropertyTable.Properties[0].IsomericSMILES; } catch(e){} }
 
                 if (smi) {
-                    resolveRes.style.display = "flex";
+                    resolveRes.setCssStyles({ display: "flex" });
                     resolveRes.empty();
                     
                     const preview = resolveRes.createDiv({ attr: { style: "width: 100%; height: 120px; background: var(--background-primary); border-radius: 4px; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 4px rgba(0,0,0,0.05);" }});
-                    requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(async () => {
                         const el = await this.plugin.api.renderStructure(smi, 200, 100);
-                        if (el) { el.style.maxWidth='100%'; el.style.maxHeight='100%'; preview.appendChild(el); }
+                        if (el) { el.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); preview.appendChild(el); }
                     });
 
                     const btns = resolveRes.createDiv({ attr: { style: "display: flex; gap: 8px;" }});
@@ -928,22 +928,21 @@ export class ChemNavigatorView extends ItemView {
             calcRes.empty();
             if (!smi) return;
             
-            calcRes.innerHTML = `<span style="color:var(--text-muted);">Calculating...</span>`;
+            setHtml(calcRes, `<span style="color:var(--text-muted);">Calculating...</span>`);
             
-            // Wait slightly for Ketcher Normalizer fallback to work
             const mwProps = await calculateMwOffline(smi, this.plugin);
             const oclProps = ChemDataEngine.getPropertiesFromSmiles(smi.split(' |')[0].trim());
 
             if (mwProps && mwProps.mw > 0) {
-                calcRes.innerHTML = `
+                setHtml(calcRes, `
                     <div style="display:flex; justify-content:space-between;"><span style="color:var(--text-muted)">Formula:</span><b>${mwProps.formula}</b></div>
                     <div style="display:flex; justify-content:space-between;"><span style="color:var(--text-muted)">Exact Mass:</span><b>${mwProps.mw.toFixed(3)}</b></div>
                     ${oclProps && oclProps.logp ? `
                         <div style="display:flex; justify-content:space-between;"><span style="color:var(--text-muted)">LogP:</span><b>${oclProps.logp.toFixed(2)}</b></div>
                         <div style="display:flex; justify-content:space-between;"><span style="color:var(--text-muted)">TPSA:</span><b>${oclProps.tpsa.toFixed(2)}</b></div>
                     ` : ''}
-                `;
-            } else { calcRes.innerHTML = `<span style="color:var(--text-error);">Invalid SMILES</span>`; }
+                `);
+            } else { setHtml(calcRes, `<span style="color:var(--text-error);">Invalid SMILES</span>`); }
         };
     }
 
@@ -961,7 +960,6 @@ export class ChemNavigatorView extends ItemView {
         if (elnMatch) {
             type = 'eln';
             try {
-                const { parseYaml } = require('obsidian');
                 const safeSource = elnMatch[1].replace(/smiles:\s*(.*)$/gm, (m:any, p1:string) => {
                     let s = p1.trim(); if (!s) return m;
                     const cMatch = s.match(/(\s+#.*)$/); if (cMatch) s = s.substring(0, s.length - cMatch[1].length).trim();

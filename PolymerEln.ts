@@ -1,7 +1,8 @@
 // PolymerEln.ts
-import { App, MarkdownView, Notice, TFile, Menu, Modal } from 'obsidian';
+import { App, MarkdownView, Notice, TFile, Menu, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import { calculateMwOffline, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
 import { takeStandardPhoto, saveMediaFile } from './SharedMedia';
+import { setHtml, getMarkdownViewForPath } from './utils';
 
 export class PolymerCalculator {
     static calculate(data: any) {
@@ -103,18 +104,10 @@ export class PolymerElnRenderer {
     }
 
     async renderPolymerBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml, stringifyYaml } = require('obsidian'); 
         
         const wrapper = el.createDiv();
-        wrapper.style.position = "relative"; 
-        wrapper.style.border = "1px solid var(--interactive-accent)";
-        wrapper.style.padding = "45px 15px 15px 15px"; 
-        wrapper.style.borderRadius = "12px";
-        wrapper.style.backgroundColor = "var(--background-primary-alt)";
-        wrapper.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.05)";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.width = "100%";
-        wrapper.innerHTML = `<h3 class="color-text-muted" style="text-align:center;">⏳ Calculating Macromolecules...</h3>`;
+        wrapper.setCssStyles({ position: "relative", border: "1px solid var(--interactive-accent)", padding: "45px 15px 15px 15px", borderRadius: "12px", backgroundColor: "var(--background-primary-alt)", boxShadow: "0 4px 12px rgba(0, 0, 0, 0.05)", fontFamily: "var(--font-interface)", width: "100%" });
+        setHtml(wrapper, `<h3 class="color-text-muted" style="text-align:center;">⏳ Calculating Macromolecules...</h3>`);
 
         try {
             const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match, p1) => {
@@ -148,7 +141,7 @@ export class PolymerElnRenderer {
             const currentFile = view ? view.file : null;
             const expCode = data.code || (currentFile ? currentFile.basename : "POLY");
 
-            wrapper.innerHTML = '';
+            wrapper.empty();
 
             // --- INLINE EDITING LISTENER ---
             wrapper.addEventListener('dblclick', (e) => {
@@ -163,21 +156,22 @@ export class PolymerElnRenderer {
                     const inputType = target.getAttribute('data-input-type') || 'number';
                     if (!key) return;
 
-                    const originalHTML = target.innerHTML;
+                    const originalNodes = Array.from(target.childNodes);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.innerHTML = ''; target.style.padding = "4px"; 
+                    target.empty(); target.setCssStyles({ padding: "4px" }); 
                     
                     const input = document.createElement('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    Object.assign(input.style, { width: "100%", boxSizing: "border-box", padding: "4px 6px", border: "1px solid var(--interactive-accent)", borderRadius: "4px", background: "var(--background-primary)" });
+                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: "1px solid var(--interactive-accent)", borderRadius: "4px", background: "var(--background-primary)" });
                     
                     target.appendChild(input); input.focus();
 
                     const finishEdit = () => {
                         const newValStr = input.value.trim().replace(/,/g, '.'); 
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
@@ -196,7 +190,7 @@ export class PolymerElnRenderer {
                                     if (valToSave === undefined) delete yamlObj.characterization[key]; else yamlObj.characterization[key] = valToSave;
                                 } else {
                                     if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!] = {};
+                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
                                     if (valToSave === undefined) { delete yamlObj[type!][idx][key]; } 
                                     else { yamlObj[type!][idx][key] = valToSave; }
                                 }
@@ -204,27 +198,24 @@ export class PolymerElnRenderer {
                                 yamlObj = PolymerCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.innerHTML = originalHTML; target.style.padding = "10px"; }
-                        } else { target.innerHTML = originalHTML; target.style.padding = "10px"; }
+                            } catch (err) { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
+                        } else { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                     };
 
                     input.onblur = finishEdit;
-                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { target.innerHTML = originalHTML; target.style.padding = "10px"; } };
+                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); } };
                 }
             });
 
             // --- ACTION BAR ---
             const actionBar = wrapper.createDiv();
-            Object.assign(actionBar.style, { position: "absolute", top: "8px", right: "10px", display: "flex", gap: "5px", zIndex: "10", flexWrap: "wrap", justifyContent: "flex-end" });
+            (actionBar).setCssStyles({ position: "absolute", top: "8px", right: "10px", display: "flex", gap: "5px", zIndex: "10", flexWrap: "wrap", justifyContent: "flex-end" });
 
             const createBtn = (text: string, title: string, onClick: (e?: MouseEvent) => void) => {
                 const btn = actionBar.createDiv();
-                btn.innerHTML = text; btn.title = title; btn.style.cursor = "pointer";
-                btn.style.fontSize = "11px"; btn.style.padding = "4px 8px";
-                btn.style.backgroundColor = "var(--background-secondary)"; btn.style.border = "1px solid var(--background-modifier-border)";
-                btn.style.color = "var(--text-normal)"; btn.style.borderRadius = "4px";
-                btn.onmouseover = () => btn.style.backgroundColor = "var(--background-modifier-hover)";
-                btn.onmouseout = () => btn.style.backgroundColor = "var(--background-secondary)";
+                setHtml(btn, text); btn.title = title; btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 8px", backgroundColor: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", color: "var(--text-normal)", borderRadius: "4px" });
+                btn.onmouseover = () => btn.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
+                btn.onmouseout = () => btn.setCssStyles({ backgroundColor: "var(--background-secondary)" });
                 btn.onclick = onClick; return btn;
             };
 
@@ -289,13 +280,13 @@ export class PolymerElnRenderer {
             </div>`;
 
             const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number' | 'text' = 'number', customHtml?: string, extraStyles: string = "") => {
-                let innerHTML = customHtml !== undefined ? customHtml : '-';
+                let cellHtml = customHtml !== undefined ? customHtml : '-';
                 let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 if (customHtml === undefined) {
-                    if (inputType === 'text') innerHTML = val ? val : '-';
-                    else { const numVal = Number(val); innerHTML = (!isNaN(numVal) && numVal > 0) ? numVal.toFixed(2) : '-'; }
+                    if (inputType === 'text') cellHtml = val ? val : '-';
+                    else { const numVal = Number(val); cellHtml = (!isNaN(numVal) && numVal > 0) ? numVal.toFixed(2) : '-'; }
                 }
-                return `<td class="eln-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 10px; cursor: text; transition: background 0.2s; ${extraStyles}">${innerHTML}</td>`;
+                return `<td class="eln-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 10px; cursor: text; transition: background 0.2s; ${extraStyles}">${cellHtml}</td>`;
             };
 
             const makeEditableRoot = (key: string, val: any, type: string = 'root', inputType = 'number') => {
@@ -415,12 +406,9 @@ export class PolymerElnRenderer {
 
             html += `</div>`;
             
-            const styleBlock = document.createElement("style");
-            styleBlock.innerHTML = `.eln-editable:hover { background-color: var(--background-modifier-hover); }`;
-            wrapper.appendChild(styleBlock);
 
             const contentDiv = document.createElement("div");
-            contentDiv.innerHTML = html;
+            setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
             // Structure Render & Click Handlers
@@ -431,18 +419,17 @@ export class PolymerElnRenderer {
                 const type = elNode.dataset.type as string;
                 const idx = parseInt(elNode.dataset.idx || '0', 10);
 
-                elNode.style.width = `120px`; elNode.style.height = `80px`; 
-                elNode.style.cursor = "pointer"; elNode.title = "Double-click to edit structure"; 
-                elNode.innerHTML = "⏳";
+                elNode.setCssStyles({ width: `120px`, height: `80px`, cursor: "pointer" }); elNode.title = "Double-click to edit structure"; 
+                elNode.setText("⏳");
                 
                 if (smiles) {
-                    requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(async () => {
                         const renderEl = await this.plugin.api.renderStructure(smiles, 120, 80);
                         elNode.empty();
-                        if (renderEl) { renderEl.style.maxWidth='100%'; renderEl.style.maxHeight='100%'; elNode.appendChild(renderEl); } 
-                        else elNode.innerHTML = "❌";
+                        if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); elNode.appendChild(renderEl); } 
+                        else elNode.setText("❌");
                     });
-                } else { elNode.innerHTML = "Draw..."; elNode.style.color = "var(--text-muted)"; }
+                } else { elNode.setText("Draw..."); elNode.setCssStyles({ color: "var(--text-muted)" }); }
 
                 elNode.addEventListener('dblclick', (e) => {
                     e.stopPropagation();
@@ -466,7 +453,7 @@ export class PolymerElnRenderer {
             return wrapper;
 
         } catch (err: any) {
-            wrapper.innerHTML = `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Polymer ELN Error:</b><br>${err.message}</div>`;
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Polymer ELN Error:</b><br>${err.message}</div>`);
             return wrapper;
         }
     }

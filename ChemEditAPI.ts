@@ -1,6 +1,7 @@
 // ChemEditAPI.ts
 import { App } from 'obsidian';
 import { ChemDataEngine } from './ChemDataEngine';
+import { predictNmrText } from './NmrView';
 import { getCompoundLibrary, addCompoundToLibrary, createNewElnExperiment } from './SharedEln';
 import type ChemEditPlugin from './main';
 
@@ -16,6 +17,7 @@ export interface ChemEditAPI {
         getProperties: (smilesOrMol: string) => { mw: number, formula: string } | null;
         isSubstructureMatch: (targetSmiles: string, querySmarts: string) => boolean;
         molToSmiles: (mol: string) => string;
+        predictNmr: (smilesOrMol: string, mhz?: number, solvent?: string) => Promise<string>;
     };
     library: {
         getCompounds: () => Promise<Array<{name: string, smiles: string}>>;
@@ -26,7 +28,14 @@ export interface ChemEditAPI {
 
 export function buildChemEditAPI(plugin: ChemEditPlugin): ChemEditAPI {
     const getKetcherSafely = async () => {
-        if (!plugin.headlessKetcher) { plugin.bootHeadlessKetcher(); await new Promise(r => setTimeout(r, 1500)); }
+        if (!plugin.headlessKetcher) {
+            plugin.bootHeadlessKetcher();
+            // Ketcher (WASM + React) can take several seconds to boot: poll instead of a fixed delay
+            for (let waited = 0; !plugin.headlessKetcher && waited < 20000; waited += 250) {
+                await new Promise(r => window.setTimeout(r, 250));
+            }
+        }
+        if (!plugin.headlessKetcher) throw new Error('ChemEdit: Ketcher engine did not start in time.');
         return plugin.headlessKetcher;
     };
     return {
@@ -44,7 +53,8 @@ export function buildChemEditAPI(plugin: ChemEditPlugin): ChemEditAPI {
         data: {
             getProperties: (smiles) => ChemDataEngine.getPropertiesFromSmiles(smiles),
             isSubstructureMatch: (target, query) => ChemDataEngine.isSubstructureMatch(target, query),
-            molToSmiles: (mol) => ChemDataEngine.molToSmiles(mol)
+            molToSmiles: (mol) => ChemDataEngine.molToSmiles(mol),
+            predictNmr: (data, mhz, solvent) => predictNmrText(data, mhz, solvent)
         },
         library: {
             getCompounds: async () => await getCompoundLibrary(plugin),

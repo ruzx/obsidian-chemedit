@@ -6,7 +6,7 @@ authors:
   - family-names: Sitdikov
     given-names: Ruzal
     orcid: "https://orcid.org/0000-0002-1362-3819"
-version: 1.4.3
+version: 1.6.0
 license: MIT
 repository-code: "https://github.com/ruzx/obsidian-chemedit"
 keywords:

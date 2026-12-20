@@ -20,6 +20,9 @@ const KetcherReact = ({ data, onInit, onChange }: Props) => {
 			<Editor
 				errorHandler={(_message: string) => { }}
 				staticResourcesUrl={""}
+				// Image-to-structure needs Ketcher's remote Imago service, which the offline
+				// standalone build does not include, so the button would do nothing.
+				buttons={{ recognize: { hidden: true } }}
 				structServiceProvider={structServiceProvider}
 				onInit={(ketcher: Ketcher) => {
                     // Try/Catch prevents malformed data from breaking the editor

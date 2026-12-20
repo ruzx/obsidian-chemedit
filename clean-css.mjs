@@ -97,7 +97,12 @@ css = css.replace(/\{([^{}]+)\}/g, (match, inner) => {
 css = css.replace(/[^}{]+\{\s*\}/g, '');
 css = css.replace(/[^}{]+\{\s*\}/g, ''); // Run twice to catch nested empty media queries if any
 
-// Output the clean file to styles.css
+// Output the clean file to styles.css.
+// The plugin's own rules live in plugin-styles.css; append them after Ketcher's CSS so a
+// rebuild no longer wipes them (styles.css is regenerated from main.css on every build).
+if (cssFile === 'main.css' && fs.existsSync('plugin-styles.css')) {
+    css = css.replace(/\s*$/, '\n\n') + fs.readFileSync('plugin-styles.css', 'utf-8');
+}
 fs.writeFileSync('styles.css', css);
 
 // Cleanup the original main.css esbuild artifact

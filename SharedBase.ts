@@ -1,7 +1,8 @@
 // SharedBase.ts
-import { App, Modal, Notice, requestUrl, TFile } from 'obsidian';
+import { App, Modal, Notice, requestUrl, TFile, parseYaml, moment, normalizePath } from 'obsidian';
 import { CreateExperimentModal, createNewElnExperiment } from './SharedEln';
 import { ChemDataEngine } from './ChemDataEngine';
+import { setHtml } from './utils';
 
 export class ChemDatabaseRenderer {
     plugin: any;
@@ -11,7 +12,6 @@ export class ChemDatabaseRenderer {
     }
 
     async renderDatabase(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml } = require('obsidian');
         let config: any = {};
         try { config = parseYaml(source); } catch (e) { config = { type: 'library', folder: '', layout: 'table' }; }
 
@@ -38,12 +38,7 @@ export class ChemDatabaseRenderer {
         }
 
         const wrapper = el.createDiv();
-        wrapper.style.border = "1px solid var(--background-modifier-border)";
-        wrapper.style.borderRadius = "8px";
-        wrapper.style.backgroundColor = "var(--background-primary)";
-        wrapper.style.overflow = "hidden";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.marginTop = "10px";
+        wrapper.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", backgroundColor: "var(--background-primary)", overflow: "hidden", fontFamily: "var(--font-interface)", marginTop: "10px" });
 
         // --- TOOLBAR ---
         const toolbar = wrapper.createDiv({ attr: { style: "display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); flex-wrap: wrap; gap: 10px;" }});
@@ -58,7 +53,7 @@ export class ChemDatabaseRenderer {
         const rightTools = toolbar.createDiv({ attr: { style: "display: flex; gap: 10px; align-items: center; flex-wrap: wrap;" }});
         
         const activeSearchBadge = rightTools.createDiv({ attr: { style: "display: none; align-items: center; gap: 5px; background: var(--interactive-accent); color: var(--text-on-accent); padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;" }});
-        activeSearchBadge.innerHTML = `<span>⬡ Substructure Active</span><button style="background:transparent; border:none; color:inherit; padding:0; height:auto; cursor:pointer;">✖</button>`;
+        setHtml(activeSearchBadge, `<span>⬡ Substructure Active</span><button style="background:transparent; border:none; color:inherit; padding:0; height:auto; cursor:pointer;">✖</button>`);
         const clearBadgeBtn = activeSearchBadge.querySelector("button") as HTMLElement;
 
         let isSubstructActive = false;
@@ -79,7 +74,7 @@ export class ChemDatabaseRenderer {
                 if (isSubstructActive && currentQuery) {
                     subMatch = ChemDataEngine.isSubstructureMatch(r.smiles, currentQuery);
                 }
-                r.el.style.display = (textMatch && subMatch) ? "" : "none";
+                r.el.setCssStyles({ display: (textMatch && subMatch) ? "" : "none" });
             });
         };
 
@@ -90,7 +85,7 @@ export class ChemDatabaseRenderer {
                     if (!query || query.trim() === "") return;
                     currentQuery = query;
                     isSubstructActive = true;
-                    activeSearchBadge.style.display = "flex";
+                    activeSearchBadge.setCssStyles({ display: "flex" });
                     applyFilters();
                 });
             };
@@ -125,15 +120,15 @@ export class ChemDatabaseRenderer {
                 } else if (!smiles) continue;
 
                 const card = gridContainer.createDiv({ attr: { style: "border: 1px solid var(--background-modifier-border); border-radius: 8px; overflow: hidden; background: var(--background-primary); cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;" }});
-                card.onmouseover = () => { card.style.transform = "translateY(-2px)"; card.style.boxShadow = "0 6px 12px rgba(0,0,0,0.1)"; card.style.borderColor = "var(--interactive-accent)"; };
-                card.onmouseout = () => { card.style.transform = "translateY(0)"; card.style.boxShadow = "0 2px 4px rgba(0,0,0,0.05)"; card.style.borderColor = "var(--background-modifier-border)"; };
+                card.onmouseover = () => { card.setCssStyles({ transform: "translateY(-2px)", boxShadow: "0 6px 12px rgba(0,0,0,0.1)", borderColor: "var(--interactive-accent)" }); };
+                card.onmouseout = () => { card.setCssStyles({ transform: "translateY(0)", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", borderColor: "var(--background-modifier-border)" }); };
                 card.onclick = () => this.plugin.app.workspace.getLeaf(false).openFile(file);
 
                 if (dbType !== 'equipment') {
                     const previewWrapper = card.createDiv({ attr: { style: "height: 160px; display: flex; align-items: center; justify-content: center; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); padding: 10px;" }});
-                    previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:12px;">⏳</span>`;
+                    setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">⏳</span>`);
                     
-                    requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(async () => {
                         const originalW = this.plugin.settings.width; const originalH = this.plugin.settings.height;
                         this.plugin.settings.width = 200; this.plugin.settings.height = 140;
                         try {
@@ -144,9 +139,9 @@ export class ChemDatabaseRenderer {
                                 if (smiles.includes('>>')) previewEl = await this.plugin.renderMoleculeToPreview(smiles.split('>>')[1], 'smiles', false);
                             }
                             previewWrapper.empty();
-                            if (previewEl) { previewEl.style.maxWidth = '100%'; previewEl.style.maxHeight = '100%'; previewWrapper.appendChild(previewEl); } 
-                            else previewWrapper.innerHTML = `<span class="color-text-muted">No structure</span>`;
-                        } catch { previewWrapper.innerHTML = `❌`; }
+                            if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
+                            else setHtml(previewWrapper, `<span class="color-text-muted">No structure</span>`);
+                        } catch { previewWrapper.setText(`❌`); }
                         finally { this.plugin.settings.width = originalW; this.plugin.settings.height = originalH; }
                     });
                 }
@@ -176,7 +171,7 @@ export class ChemDatabaseRenderer {
             const thead = table.createEl("thead", { attr: { style: "position: sticky; top: 0; background: var(--background-secondary); z-index: 2;" }});
             const tr = thead.createEl("tr");
 
-            let columns = [];
+            let columns: string[] = [];
             if (dbType === 'inventory') columns = ["Structure", "Name", "Location", "Amount", "Status", "Actions"];
             else if (dbType === 'equipment') columns = ["Instrument", "Location", "Status", "Booked By", "Last Maint.", "Actions"];
             else if (dbType === 'eln') columns = ["Code", "Reaction", "Status", "Date"];
@@ -192,8 +187,8 @@ export class ChemDatabaseRenderer {
                 const content = await this.plugin.app.vault.cachedRead(file);
 
                 const row = tbody.createEl("tr", { attr: { style: "border-bottom: 1px solid var(--background-modifier-border-hover); transition: background 0.2s;" }});
-                row.onmouseover = () => row.style.backgroundColor = "var(--background-modifier-hover)";
-                row.onmouseout = () => row.style.backgroundColor = "transparent";
+                row.onmouseover = () => row.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
+                row.onmouseout = () => row.setCssStyles({ backgroundColor: "transparent" });
 
                 let searchableText = file.basename;
 
@@ -206,7 +201,7 @@ export class ChemDatabaseRenderer {
                         if (td.querySelector('input')) return;
                         const input = document.createElement('input');
                         input.value = value || "";
-                        input.style.width = "100%"; input.style.padding = "2px 4px";
+                        input.setCssStyles({ width: "100%", padding: "2px 4px" });
                         td.empty(); td.appendChild(input); input.focus();
 
                         const saveVal = async () => {
@@ -232,7 +227,7 @@ export class ChemDatabaseRenderer {
                     
                     const statusColor = fm.status === 'In Use' ? 'var(--text-warning)' : fm.status === 'Maintenance' ? 'var(--text-error)' : 'var(--text-success)';
                     const displayStatus = fm.status || 'Available';
-                    row.createEl("td", { innerHTML: `<span style="border: 1px solid ${statusColor}; color: ${statusColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${displayStatus}</span>`, attr: { style: "padding: 10px;" }});
+                    setHtml(row.createEl("td", { attr: { style: "padding: 10px;" } }), `<span style="border: 1px solid ${statusColor}; color: ${statusColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${displayStatus}</span>`);
                     
                     createEditableCell(fm.booked_by, "booked_by", "-");
                     createEditableCell(fm.last_maintenance, "last_maintenance", "-");
@@ -260,7 +255,7 @@ export class ChemDatabaseRenderer {
             
                     const invStatus = fm.status || 'Available';
                     const invStatusColor = invStatus === 'Available' ? 'var(--text-success)' : 'var(--text-warning)';
-                    row.createEl("td", { innerHTML: `<span style="color: ${invStatusColor}; font-weight: bold; font-size: 11px;">${invStatus}</span><br><span style="font-size:9px; color:var(--text-muted);">${fm.checked_out_by || ''}</span>`, attr: { style: "padding: 10px;" }});
+                    setHtml(row.createEl("td", { attr: { style: "padding: 10px;" } }), `<span style="color: ${invStatusColor}; font-weight: bold; font-size: 11px;">${invStatus}</span><br><span style="font-size:9px; color:var(--text-muted);">${fm.checked_out_by || ''}</span>`);
             
                     const actionTd = row.createEl("td", { attr: { style: "padding: 10px; display: flex; gap: 4px; flex-direction: column;" }});
                     
@@ -271,7 +266,7 @@ export class ChemDatabaseRenderer {
                         await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: any) => { 
                             frontmatter.status = newStatus; 
                             frontmatter.checked_out_by = user;
-                            frontmatter.last_updated = window.moment().format("YYYY-MM-DD");
+                            frontmatter.last_updated = moment().format("YYYY-MM-DD");
                         });
                         this.renderDatabase(source, el, ctx);
                     };
@@ -300,11 +295,11 @@ export class ChemDatabaseRenderer {
                     if (rowSmiles) {
                         this.createStructureCell(row, rowSmiles, 'smiles', 150, 80);
                     } else {
-                        row.createEl("td", { innerHTML: `<span class="color-text-muted">No structures</span>`, attr: { style: "padding: 10px; text-align: center;" }});
+                        setHtml(row.createEl("td", { attr: { style: "padding: 10px; text-align: center;" } }), `<span class="color-text-muted">No structures</span>`);
                     }
                     
                     const statusColor = elnData.status === 'Completed' ? 'var(--text-success)' : elnData.status === 'Failed' ? 'var(--text-error)' : 'var(--text-warning)';
-                    row.createEl("td", { innerHTML: `<span style="border: 1px solid ${statusColor}; color: ${statusColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${elnData.status || '-'}</span>`, attr: { style: "padding: 10px;" }});
+                    setHtml(row.createEl("td", { attr: { style: "padding: 10px;" } }), `<span style="border: 1px solid ${statusColor}; color: ${statusColor}; padding: 2px 8px; border-radius: 12px; font-size: 11px;">${elnData.status || '-'}</span>`);
                     createEditableCell(fm.date, "date", "-");
                     
                     searchableText += ` ${elnData.code} ${elnData.status}`;
@@ -335,7 +330,7 @@ export class ChemDatabaseRenderer {
         searchInput.addEventListener("input", () => applyFilters());
 
         clearBadgeBtn.onclick = () => {
-            isSubstructActive = false; currentQuery = ""; activeSearchBadge.style.display = "none";
+            isSubstructActive = false; currentQuery = ""; activeSearchBadge.setCssStyles({ display: "none" });
             applyFilters();
         };
 
@@ -356,7 +351,7 @@ export class ChemDatabaseRenderer {
     }
 
     async createEquipmentFile(folder: string, onComplete: () => void) {
-        const name = "New Equipment " + window.moment().format("HHmmss");
+        const name = "New Equipment " + moment().format("HHmmss");
         const safeName = name.replace(/[\\/:"*?<>|]/g, '_');
         const content = `---
 tags: [equipment]
@@ -364,12 +359,12 @@ name: "${name}"
 location: "Unassigned"
 status: "Available"
 booked_by: ""
-last_maintenance: "${window.moment().format("YYYY-MM-DD")}"
+last_maintenance: "${moment().format("YYYY-MM-DD")}"
 ---
 # ${name}
 **Operating Instructions / Notes:**
 `;
-        if (!await this.plugin.app.vault.adapter.exists(folder)) await this.plugin.app.vault.createFolder(folder);
+        if (!this.plugin.app.vault.getAbstractFileByPath(normalizePath(folder))) await this.plugin.app.vault.createFolder(normalizePath(folder));
         await this.plugin.app.vault.create(`${folder}/${safeName}.md`, content);
         new Notice("Equipment added!");
         onComplete();
@@ -386,9 +381,9 @@ last_maintenance: "${window.moment().format("YYYY-MM-DD")}"
     createStructureCell(row: HTMLElement, data: string, format: string, w: number, h: number) {
         const td = row.createEl("td", { attr: { style: `padding: 10px; width: ${w+20}px;` }});
         const previewWrapper = td.createDiv({ attr: { style: `width: ${w}px; height: ${h}px; display: flex; align-items: center; justify-content: center;` }});
-        previewWrapper.innerHTML = `<span class="color-text-muted" style="font-size:10px;">⏳</span>`;
+        setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:10px;">⏳</span>`);
         
-        requestAnimationFrame(async () => {
+        window.requestAnimationFrame(async () => {
             const originalW = this.plugin.settings.width; const originalH = this.plugin.settings.height;
             this.plugin.settings.width = w; this.plugin.settings.height = h;
             try {
@@ -400,10 +395,10 @@ last_maintenance: "${window.moment().format("YYYY-MM-DD")}"
                 }
                 previewWrapper.empty();
                 if (previewEl) {
-                    previewEl.style.maxWidth = '100%'; previewEl.style.maxHeight = '100%';
+                    previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' });
                     previewWrapper.appendChild(previewEl);
-                } else previewWrapper.innerHTML = `<span class="color-text-muted">Error</span>`;
-            } catch { previewWrapper.innerHTML = `<span class="color-text-muted">Error</span>`; }
+                } else setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`);
+            } catch { setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`); }
             finally { this.plugin.settings.width = originalW; this.plugin.settings.height = originalH; }
         });
     }
@@ -411,7 +406,7 @@ last_maintenance: "${window.moment().format("YYYY-MM-DD")}"
 
 export function addCompoundToLibrary(app: App, plugin: any, folder: string, onComplete: () => void, initialData: string = "") {
     plugin.openKetcherModal(initialData, "smiles", async (smi: string) => {
-        let name = "Compound " + window.moment().format("HHmmss");
+        let name = "Compound " + moment().format("HHmmss");
         let mw = 0; let formula = "";
         
         try {
@@ -436,7 +431,7 @@ smiles: "${smi}"
 # ${name}
 \`\`\`smiles\n${smi}\n\`\`\`\n`;
         
-        if (!await app.vault.adapter.exists(folder)) await app.vault.createFolder(folder);
+        if (!app.vault.getAbstractFileByPath(normalizePath(folder))) await app.vault.createFolder(normalizePath(folder));
         
         await app.vault.create(`${folder}/${safeName}.md`, content);
         new Notice("Added to Library Database!");
@@ -502,7 +497,7 @@ smiles: "${this.data.smiles}"
 \`\`\`smiles\n${this.data.smiles || "C"}\n\`\`\`
 `;
             try {
-                if (!await this.plugin.app.vault.adapter.exists(this.folder)) await this.plugin.app.vault.createFolder(this.folder);
+                if (!this.plugin.app.vault.getAbstractFileByPath(normalizePath(this.folder))) await this.plugin.app.vault.createFolder(normalizePath(this.folder));
                 await this.plugin.app.vault.create(`${this.folder}/${safeName}.md`, content);
                 new Notice("Item added to inventory!");
                 this.onComplete(); this.close();
@@ -569,49 +564,24 @@ export class QrCodeModal extends Modal {
                 new Notice("QR code not generated yet.");
                 return;
             }
-            const printWindow = window.open('', '_blank');
-            if (printWindow) {
-                printWindow.document.write(`
-                    <html><head><title>Print Label</title></head>
-                    <body style="display:flex; justify-content:center; align-items:center; height:100vh; margin:0;">
-                        <div style="text-align:center; font-family:sans-serif;">
-                            <img src="${this.qrDataUrl}" width="100" height="100" />
-                            <div style="font-size:10px; margin-top:5px; font-weight:bold;">${this.file.basename}</div>
-                        </div>
-                        <script>window.onload = function() { window.print(); window.close(); }</script>
-                    </body></html>
-                `);
-                printWindow.document.close();
-            }
+            // Print only the label from this window (no pop-up window or document.write).
+            const doc = activeDocument;
+            const label = doc.body.createDiv({ cls: "chemedit-print-label" });
+            const inner = label.createDiv({ cls: "chemedit-print-label-inner" });
+            inner.createEl("img", { attr: { src: this.qrDataUrl, width: "100", height: "100" } });
+            inner.createDiv({ cls: "chemedit-print-label-name", text: this.file.basename });
+            doc.body.addClass("chemedit-printing");
+            const done = () => {
+                doc.body.removeClass("chemedit-printing");
+                label.remove();
+            };
+            const img = inner.querySelector("img");
+            const go = () => { activeWindow.print(); done(); };
+            if (img && !img.complete) img.onload = go; else go();
         };
     }
 
     onClose() {
         this.contentEl.empty();
     }
-}
-
-// Dashboards
-export function renderLimsNav(parent: HTMLElement, activeTab: string, plugin: any) {
-    const navSwitcher = parent.createDiv({ attr: { style: "display: flex; gap: 20px; margin-bottom: 12px; flex-wrap: wrap;" }});
-    const s = plugin.settings;
-    
-    const makeNav = (text: string, id: string, onClick: () => void) => {
-        const isActive = id === activeTab;
-        const el = navSwitcher.createEl("span", { text, attr: { style: `font-size: 13px; font-weight: ${isActive ? '700' : '600'}; color: ${isActive ? 'var(--text-normal)' : 'var(--text-muted)'}; border-bottom: 2px solid ${isActive ? 'var(--interactive-accent)' : 'transparent'}; cursor: ${isActive ? 'default' : 'pointer'}; transition: color 0.2s; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 0.5px;` }});
-        if (!isActive) {
-            el.onmouseover = () => el.style.color = "var(--text-normal)";
-            el.onmouseout = () => el.style.color = "var(--text-muted)";
-            el.onclick = onClick;
-        }
-    };
-
-    if (s.enableElnDashboard) makeNav("🧪 ELN", "eln", () => plugin.activateElnDashboard());
-    if (s.enableOrdersDashboard) makeNav("🛒 Orders", "orders", () => plugin.activateOrdersDashboard());
-    if (s.enableInventoryDashboard) makeNav("📦 Inventory", "inventory", () => plugin.activateInventoryDashboard());
-    if (s.enableEquipmentDashboard) makeNav("🔬 Equipment", "equipment", () => plugin.activateEquipmentDashboard());
-    if (s.enableProtocolsDashboard) makeNav("📄 Protocols", "protocols", () => plugin.activateProtocolsDashboard());
-    if (s.enableLibraryDashboard) makeNav("📚 Library", "library", () => plugin.activateLibraryDashboard());
-    if (s.enableGalleryDashboard) makeNav("🖼️ Gallery", "gallery", () => plugin.activateGalleryDashboard());
-    if (s.enableCharacterizationDashboard) makeNav("📊 Data", "data", () => plugin.activateCharacterizationDashboard());
 }

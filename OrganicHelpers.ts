@@ -1,5 +1,6 @@
 // OrganicHelpers.ts
-import { App, MarkdownView, Notice, Menu } from 'obsidian';
+import { App, MarkdownView, Notice, Menu, parseYaml, stringifyYaml } from 'obsidian';
+import { setHtml, getMarkdownViewForPath } from './utils';
 
 export class OrgHelperCalculator {
     static calculate(data: any) {
@@ -98,22 +99,15 @@ export class OrganicHelpersRenderer {
     constructor(plugin: any) { this.plugin = plugin; }
 
     async renderBlock(source: string, el: HTMLElement, ctx: any) {
-        const { parseYaml, stringifyYaml } = require('obsidian'); 
         
         const wrapper = el.createDiv();
         const themeColor = "#f59e0b"; 
         const bgSec = "var(--background-secondary)";
         const bdColor = "var(--background-modifier-border)";
 
-        wrapper.style.position = "relative"; 
-        wrapper.style.border = `1px solid ${bdColor}`; 
-        wrapper.style.borderRadius = "12px";
-        wrapper.style.backgroundColor = "var(--background-primary)";
-        wrapper.style.padding = "24px";
-        wrapper.style.boxShadow = "0 2px 6px rgba(0, 0, 0, 0.03)";
-        wrapper.style.fontFamily = "var(--font-interface)";
-        wrapper.style.width = "100%";
-        wrapper.style.marginBottom = "15px";
+        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
+        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "24px", boxShadow: "0 2px 6px rgba(0, 0, 0, 0.03)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
 
         // Reusable SVG Icons
         const icons = {
@@ -452,13 +446,9 @@ export class OrganicHelpersRenderer {
 
             html += `</div>`; // End main wrapper
             
-            // --- EVENT LISTENERS ---
-            const styleBlock = document.createElement("style");
-            styleBlock.innerHTML = `.org-editable:hover { background-color: rgba(245, 158, 11, 0.1); border-radius: 4px; }`;
-            wrapper.appendChild(styleBlock);
 
             const contentDiv = document.createElement("div");
-            contentDiv.innerHTML = html;
+            setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
             // Double-Click Inline Editing
@@ -474,27 +464,26 @@ export class OrganicHelpersRenderer {
                     const inputType = target.getAttribute('data-input-type') || 'number';
                     if (!key) return;
 
-                    const originalHTML = target.innerHTML;
+                    const originalNodes = Array.from(target.childNodes);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.innerHTML = ''; 
+                    target.empty(); 
                     
                     const input = document.createElement('input');
                     input.type = inputType === 'text' || inputType === 'string' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    Object.assign(input.style, { width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
+                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
                     
                     target.appendChild(input); input.focus();
 
                     const finishEdit = () => {
                         const newValStr = input.value.trim().replace(/,/g, '.'); 
-                        const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
-                            const { parseYaml, stringifyYaml } = require('obsidian');
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -506,7 +495,7 @@ export class OrganicHelpersRenderer {
                                     if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
                                 } else {
                                     if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!] = {};
+                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
                                     if (valToSave === undefined) delete yamlObj[type!][idx][key];
                                     else yamlObj[type!][idx][key] = valToSave;
                                 }
@@ -514,27 +503,24 @@ export class OrganicHelpersRenderer {
                                 yamlObj = OrgHelperCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.innerHTML = originalHTML; }
-                        } else { target.innerHTML = originalHTML; }
+                            } catch (err) { target.replaceChildren(...originalNodes); }
+                        } else { target.replaceChildren(...originalNodes); }
                     };
 
                     input.onblur = finishEdit;
-                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { target.innerHTML = originalHTML; } };
+                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); } };
                 }
             });
 
             // Action Bar (Excel Copy Output)
             const actionBar = wrapper.createDiv();
-            Object.assign(actionBar.style, { position: "absolute", top: "15px", right: "15px", display: "flex", gap: "8px", zIndex: "10" });
+            (actionBar).setCssStyles({ position: "absolute", top: "15px", right: "15px", display: "flex", gap: "8px", zIndex: "10" });
             
             const createActionBarBtn = (text: string, onClick: () => void) => {
                 const btn = actionBar.createDiv();
-                btn.innerHTML = text; btn.style.cursor = "pointer";
-                btn.style.fontSize = "11px"; btn.style.padding = "4px 10px"; btn.style.fontWeight = "600";
-                btn.style.backgroundColor = "transparent"; btn.style.border = "1px solid var(--background-modifier-border)";
-                btn.style.color = "var(--text-muted)"; btn.style.borderRadius = "4px";
-                btn.onmouseover = () => { btn.style.borderColor = themeColor; btn.style.color = themeColor; };
-                btn.onmouseout = () => { btn.style.borderColor = "var(--background-modifier-border)"; btn.style.color = "var(--text-muted)"; };
+                setHtml(btn, text); btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 10px", fontWeight: "600", backgroundColor: "transparent", border: "1px solid var(--background-modifier-border)", color: "var(--text-muted)", borderRadius: "4px" });
+                btn.onmouseover = () => { btn.setCssStyles({ borderColor: themeColor, color: themeColor }); };
+                btn.onmouseout = () => { btn.setCssStyles({ borderColor: "var(--background-modifier-border)", color: "var(--text-muted)" }); };
                 btn.onclick = onClick; return btn;
             };
 
@@ -564,7 +550,7 @@ export class OrganicHelpersRenderer {
             return wrapper;
 
         } catch (err: any) {
-            wrapper.innerHTML = `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Organic Helper Error:</b><br>${err.message}</div>`;
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Organic Helper Error:</b><br>${err.message}</div>`);
             return wrapper;
         }
     }
