@@ -6,7 +6,7 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 
 ![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
 
-### What's new in 1.4.5
+### What's new in 1.4.5 (sync features from universal version)
 
 ![ChemEdit 1.45 demo](docs/chemedit-1.6-demo.gif)
 
@@ -27,7 +27,7 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 - **Attachments & inbox, photo to experiment, SI draft**: now also in the Ketcher version, as in Universal.
 - Faster ELN notes (OpenChemLib resources are registered once, no more 5 s "Calculating…"), better NMR shifts for 8-aminoquinoline amides.
 
-### What's new in 1.5.0
+### What's new in 1.4.5
 
 - **Offline NMR prediction**: a new ```` ```chem-nmr ```` block predicts ¹H and ¹³C NMR without any web service.
   - **Accuracy**: shifts come from additive increments (Pretsch, Grant–Paul, Pascual–Meier–Simon). Expect roughly ±0.2 ppm for ¹H and ±3–5 ppm for ¹³C.
