@@ -8,9 +8,7 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 
 ### What's new in 1.4.5
 
-![ChemEdit 1.6 demo](docs/chemedit-1.6-demo.gif)
-
-*Demo data: the published co-acyloxylation route (Sitdikov et al., Chem. Commun. 2025, 61, 16946), shown in a mock-Obsidian test vault.*
+![ChemEdit 1.45 demo](docs/chemedit-1.6-demo.gif)
 
 | | |
 |---|---|
