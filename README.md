@@ -19,6 +19,8 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 
 ### What's new in 1.4.5 (sync features from universal version)
 
+
+
 ![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
 
 
