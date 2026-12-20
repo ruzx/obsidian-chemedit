@@ -6,9 +6,7 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 
 ![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
 
-*Demo data: Sitdikov et al., Chem. Commun. 2025, 61, 16946 (Co-electrocatalysed C–H acyloxylation).*
-
-### What's new in 1.6.0
+### What's new in 1.4.5
 
 ![ChemEdit 1.6 demo](docs/chemedit-1.6-demo.gif)
 
