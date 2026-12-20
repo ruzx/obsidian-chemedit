@@ -4,9 +4,23 @@
 
 ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by **Ketcher** and **SmilesDrawer**, it allows you to natively draw reactions, edit `.mol` files, preview ChemDraw (`.cdxml`) files directly inside your vault, and keep simple electronic lab notebooks (ELNs).
 
-![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
+
+### Quick Demo
+
+
+<img width="800" alt="chemedit demo new" src="https://github.com/user-attachments/assets/9d282240-cb11-434c-a60f-466b912d9b04" />
+
+
+#### ELN Quick Demo
+
+
+<img width="800" alt="ELNquckdemo-ezgif com-optimize" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
+
 
 ### What's new in 1.4.5 (sync features from universal version)
+
+![ChemEdit demo: ELN note, dashboard search, Ketcher substructure search, synthesis plan, NMR prediction](docs/chemedit-demo.gif)
+
 
 ![ChemEdit 1.45 demo](docs/chemedit-1.6-demo.gif)
 
@@ -55,16 +69,6 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 - **Bug fixes**: the ACS/RSC/Wiley drawing style is now applied to headless previews. A missing import crashed yield editing in `matrix-eln`. Inline ELN edits could overwrite a whole reactant list, and pressing Escape still saved the value. Status badges in `chem-db` tables were empty. The ▲/▼ buttons in the Navigator layout editor were always disabled. Toggling ribbon settings added duplicate "Draw" icons. Exporting to CDXML could fail before Ketcher had started.
 - **Obsidian review compliance**: no `innerHTML`/`outerHTML` (SVG is parsed with `DOMParser`, HTML goes through `sanitizeHTMLToDom`), no `element.style.x = …` (it uses `setCssStyles` or CSS classes), no runtime `<style>` injection, no `confirm()`, settings headings use `setHeading()`, command names no longer repeat the plugin name, `moment` is imported from `obsidian`, the Vault API is used instead of `vault.adapter`, and timers use `window.*`. `minAppVersion` is now 1.7.2, because `revealLeaf` is awaited.
 
-### Quick Demo
-
-
-<img width="800" alt="chemedit demo new" src="https://github.com/user-attachments/assets/9d282240-cb11-434c-a60f-466b912d9b04" />
-
-
-#### ELN Quick Demo
-
-
-<img width="800" alt="ELNquckdemo-ezgif com-optimize" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
 
 📝 Release Notes
 
