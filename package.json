@@ -5,14 +5,12 @@
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production && node clean-css.mjs",
-    "version": "node version-bump.mjs && git add manifest.json versions.json"
+    "build": "node esbuild.config.mjs production && node clean-css.mjs"
   },
   "keywords": [],
   "author": "Ruzal",
   "license": "MIT",
   "dependencies": {
-    "@codemirror/view": "6.38.6",
     "ketcher-core": "^3.17.2",
     "ketcher-react": "^3.17.2",
     "ketcher-standalone": "^3.17.2",
@@ -22,6 +20,8 @@
     "smiles-drawer": "^2.1.8"
   },
   "devDependencies": {
+    "@codemirror/state": "6.5.0",
+    "@codemirror/view": "6.38.6",
     "@types/node": "^22.5.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

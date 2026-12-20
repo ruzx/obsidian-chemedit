@@ -1,0 +1,31 @@
+{
+  "title": "ChemEdit for Obsidian: Ketcher-based chemical structure editor and lab notebook",
+  "upload_type": "software",
+  "description": "<p>ChemEdit is a plugin for the Obsidian note-taking app that draws, edits and previews chemical structures and reactions with the Ketcher editor. It reads SMILES, Molfile and CDXML, renders structures inside notes, on Canvas and Excalidraw boards, and adds a simple electronic lab notebook with dashboards for experiments, inventory, equipment, orders and protocols, plus calculators for organic, polymer, analytical and biology work.</p>",
+  "creators": [
+    {
+      "name": "Sitdikov, Ruzal",
+      "orcid": "0000-0002-1362-3819"
+    }
+  ],
+  "license": "MIT",
+  "access_right": "open",
+  "keywords": [
+    "chemistry",
+    "chemical structure editor",
+    "Ketcher",
+    "Obsidian",
+    "electronic lab notebook",
+    "ELN",
+    "SMILES",
+    "Molfile",
+    "cheminformatics"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/ruzx/obsidian-chemedit",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

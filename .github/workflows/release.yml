@@ -1,9 +1,15 @@
+# Builds the ChemEdit (Ketcher) Obsidian plugin.
+#   Actions → "Release Obsidian Plugin" → Run workflow → download main.js, manifest.json, styles.css from the run (Artifacts)
+#   Push a tag equal to the manifest version, e.g. 1.4.4 (no "v")
+#                                       → also makes a DRAFT release with the three plugin files.
+#                                         Publish it on the Releases page: Obsidian picks up the update,
+#                                         and Zenodo archives it and gives the version a DOI.
 name: Release Obsidian Plugin
 
 on:
+  workflow_dispatch:
   push:
-    tags:
-      - "*"
+    tags: ["*.*.*"]
 
 permissions:
   contents: write
@@ -13,36 +19,56 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 22
+          cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install (exactly what package-lock.json says)
+        run: npm ci
 
-      - name: Build plugin
+      - name: Build
         run: npm run build
 
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v1
+      - name: Check tag matches manifest.json version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          V=$(node -p "require('./manifest.json').version")
+          if [ "$V" != "${{ github.ref_name }}" ]; then
+            echo "::error::Tag ${{ github.ref_name }} but manifest.json says $V. Obsidian needs them to be the same."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chemedit-obsidian-plugin
+          path: |
+            main.js
+            manifest.json
+            styles.css
+
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             main.js
             manifest.json
             styles.css
 
-      - name: Create GitHub Release
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          name: ChemEdit ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            Install: put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/chemedit/`, or update from Obsidian → Community plugins.
           files: |
             main.js
             manifest.json
             styles.css
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
