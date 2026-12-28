@@ -2,6 +2,7 @@
 // Overview · Experiments · Compounds · Inventory · Orders · Equipment · Protocols · Analytics · Gallery · Calculators.
 // Records are ordinary Markdown notes with YAML front matter (folder or tag), so everything stays in the vault.
 
+import { UNITS_BLOCK } from "../units/block";
 import { SavedView, rowPasses, yieldColor, newViewId } from "../chem/views";
 import { App, Component, FuzzySuggestModal, ItemView, Menu, Modal, Notice, Setting, TFile, WorkspaceLeaf, ViewStateResult, debounce, setIcon, stringifyYaml, normalizePath, MarkdownView } from "obsidian";
 import type ChemEditPlugin from "./main";
@@ -1068,10 +1069,10 @@ export class LabCore extends Component {
 
   private pageCalculators() {
     this.head("Calculators", "Tap a calculator to insert it into the current note (or a new note)");
-    for (const g of ["Organic", "Analytical", "Bio", "Polymer", "HTE"]) {
+    for (const g of ["Organic", "Analytical", "Bio", "Polymer", "HTE", "General"]) {
       this.main.createDiv({ cls: "ce-lab-sectionh", text: g });
       const grid = this.main.createDiv({ cls: "ce-lab-calcgrid" });
-      const items = g === "HTE" ? [{ id: "hte", title: "HTE plate screen", icon: "grid-3x3", desc: "Rows x columns plate map: what varies, what goes in every well, the yields and the dispense list." }] : CALCS.filter((c) => c.group === g);
+      const items = g === "General" ? [{ id: "units", title: "Units and uncertainty", icon: "ruler", desc: "Type quantities as you would on paper: units convert and errors propagate." }] : g === "HTE" ? [{ id: "hte", title: "HTE plate screen", icon: "grid-3x3", desc: "Rows x columns plate map: what varies, what goes in every well, the yields and the dispense list." }] : CALCS.filter((c) => c.group === g);
       for (const c of items) {
         const b = grid.createDiv({ cls: "ce-lab-calccard", attr: { role: "button", tabindex: "0" } });
         setIcon(b.createDiv({ cls: "ce-lab-calcicon" }), c.icon);
@@ -1099,11 +1100,11 @@ export class LabCore extends Component {
   }
 
   private async insertCalc(id: string) {
-    const block = "\n" + calcBlock(id);
+    const block = "\n" + (id === "units" ? UNITS_BLOCK : calcBlock(id));
     if (this.insertIntoLastNote(block)) return;
     const dir = "Calculations";
     if (!this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir).catch(() => {});
-    const name = `${dir}/${(CALC_BY_ID.get(id)?.title ?? "HTE screen").replace(/[\\/:*?"<>|]/g, "-")} ${today()}.md`;
+    const name = `${dir}/${(CALC_BY_ID.get(id)?.title ?? (id === "units" ? "Units" : "HTE screen")).replace(/[\\/:*?"<>|]/g, "-")} ${today()}.md`;
     let path = normalizePath(name), k = 2;
     while (this.app.vault.getAbstractFileByPath(path)) path = normalizePath(name.replace(/\.md$/, ` ${k++}.md`));
     const f = await this.app.vault.create(path, `---\ntags: [calculation]\n---\n${block}`);

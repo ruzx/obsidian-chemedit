@@ -78,6 +78,9 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
             }
         }
 
+        // the structure leaves this computer only if the user allows it
+        if (plugin?.settings?.onlineLookup === false) return fallbackMW(smiles);
+
         // 4. Web Fallback 1: NCI Cactus
         try {
             const mwRes = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(sForMw)}/mw`);
@@ -1450,13 +1453,14 @@ export class ElnMetaEditorModal extends Modal {
                 if (d.mw) item.mw = d.mw; if (d.formula) item.formula = d.formula;
                 
                 // Fetch standard name and extra GHS props safely from Web as bonus
-                if (!item.name) {
+                const online = this.plugin.settings.onlineLookup;
+                if (online && !item.name) {
                     try {
                         const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/property/Title/JSON`);
                         if (res.status === 200) item.name = res.json.PropertyTable.Properties[0].Title;
                     } catch(e) {}
                 }
-                try {
+                if (online) try {
                     const cidRes = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/cids/JSON`);
                     if (cidRes.status === 200) {
                         const cid = cidRes.json.IdentifierList.CID[0];

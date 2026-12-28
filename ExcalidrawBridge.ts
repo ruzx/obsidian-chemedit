@@ -2,6 +2,8 @@
 import { Notice, TFile, ItemView, setIcon, requestUrl, moment } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
+import { parseAny } from './universal/chem/index';
+import { saveStructureFile } from './ChemDrawFiles';
 import { calculateMwOffline } from './SharedEln';
 
 export function initExcalidrawBridge(plugin: ChemEditPlugin) {
@@ -106,10 +108,10 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
         const sel = selected[0];
         if (sel.type === "text" && actionType === 'draw') {
             const textVal = sel.text.trim();
-            new Notice("Resolving Structure from Web...");
+            if (plugin.settings.onlineLookup) new Notice("Resolving Structure from Web...");
             let smi = textVal;
             if (!/^[A-Za-z0-9@+\-\[\]\(\)\\\/=#%]+$/.test(textVal) || !/[CNOcno]/.test(textVal)) {
-                try {
+                if (plugin.settings.onlineLookup) try {
                     const opsin = await requestUrl(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(textVal)}.smi`);
                     if (opsin.status === 200) smi = opsin.text.trim();
                 } catch(e) {}
@@ -153,7 +155,7 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
         new Notice("Calculating Properties...");
         const props = await calculateMwOffline(smilesData, plugin);
         let iupac = "";
-        try {
+        if (plugin.settings.onlineLookup) try {
             const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
             if (res.status === 200) iupac = res.json.PropertyTable.Properties[0].IUPACName;
         } catch(e) {}
@@ -168,8 +170,21 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
     }
 
     if (actionType === 'draw') {
-        plugin.api.ketcher.openEditor(initialData, "svg", async (newData, isFile) => {
+        // a .mol or .cdxml file is saved in its own format, never as a picture
+        const ext = isEdit && tfile ? tfile.extension.toLowerCase() : "svg";
+        plugin.api.ketcher.openEditor(initialData, ext, async (newData, isFile, newFormat) => {
             if (isFile) { new Notice("Cannot 'Save as file' from Canvas mode."); return; }
+
+            if (isEdit && tfile && (ext !== "svg" || (newFormat && newFormat !== "svg"))) {
+                if (!(await saveStructureFile(plugin, tfile, newData, newFormat || ext))) return;
+                // the file keeps its format; only the picture shown in the scene is an SVG
+                try { newData = plugin.uni.svgFor(parseAny(newData, ext as Parameters<typeof parseAny>[1]), { forFile: true }); }
+                catch { new Notice("Structure Updated"); return; }
+            } else if (newFormat && newFormat !== "svg") {
+                // no picture could be made: keep the drawing, but not inside an .svg file
+                await plugin.uni.saveExport(`Structure.${newFormat}`, newData);
+                return;
+            }
 
             let newWidth = 300, newHeight = 300;
             const matchW = newData.match(/width="([^"]+)"/);
@@ -183,7 +198,7 @@ async function handleAction(plugin: ChemEditPlugin, view: any, actionType: 'draw
 
             if (isEdit && tfile && elementToUpdate) {
                 // WRITE TO DISK
-                await plugin.app.vault.modify(tfile, newData);
+                if (ext === "svg") await plugin.app.vault.modify(tfile, newData);
 
                 // MEMORY CACHE BUST (Forces Excalidraw to load the new SVG content)
                 const mimeType = "image/svg+xml";

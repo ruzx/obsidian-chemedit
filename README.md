@@ -17,6 +17,25 @@ ChemEdit is a fully-integrated chemical structure editor and viewer. Powered by 
 <img width="800" alt="ELNquckdemo-ezgif com-optimize" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
 
 
+### What's new in 1.5.0
+
+The improvements of the ChemEdit 1.13 app that make sense inside Obsidian. Existing notes, drawings and settings work as before.
+
+- **ChemDraw .cdx files**: open them in a tab or embed them (`![[scheme.cdx]]`), with arrows, colours, captions and text sizes, also when saved by ChemDraw 22. The .cdx file is never changed: double-click makes an editable .cdxml copy.
+- **ChemDraw look for .cdxml** (off by default): *Settings → Rendering → Show .cdxml files as ChemDraw drew them*.
+- **Drawings in Word, PowerPoint and Excel**: the command *Open ChemDraw drawings from a Word, PowerPoint or Excel file* lists the ChemDraw drawings inside, new and old formats. The chosen ones are saved as .cdxml and embedded in your note. The Office file is only read.
+- **Check**: a button in the drawing window finds too many bonds, forgotten wedges, unbalanced charges, unknown labels and mixed-up compound numbers; click a problem to see the atoms. The command *Check structures* does the same for a whole note.
+- **Line up**: rows, columns, edges and equal gaps for the selected structures, arrows and texts, in the drawing window.
+- **Unsaved drawings are kept**: if the window closes by accident or Obsidian crashes, use *Recover the last unsaved drawing*. The copy stays in Obsidian's own storage on your computer.
+- **Units and uncertainty**: a ```` ```chem-units ```` block; type quantities line by line, units convert and errors propagate.
+- **Attached spectra**: every spectrum of a JCAMP file, one tab each, and also `.spc`, NMReDATA and `.mnova` (from the original data inside it).
+- **Problem reports** no longer contain file names, quoted text or structures in the error lines.
+- **Fixed, files could be damaged**: editing a `.mol` or `.cdxml` file from a Canvas or in Excalidraw replaced it with an SVG picture (also in 1.4.5 and earlier). It now keeps its own format. If Ketcher cannot write a file's format, the file stays as it is and the drawing goes into a new file next to it.
+- **Online lookup** (*Settings → General & file paths*): turn it off and ChemEdit no longer sends structures or names to PubChem, NCI or OPSIN by itself, for example in *Properties* on a Canvas. It is on, as before, until you change it.
+- **Fixed**: in `smiles` blocks, `#` in nitriles and alkynes (`CC#N`) was read as the start of a name, so the structure was cut off. `SMILES # name` still works. Labels such as Cl, MeO or PhthN in ChemDraw files now count in formula and mass. Editing a `.ket`, `.rxn` or `.sdf` file in its own tab, or an `.inchi`, `.smarts`, `.fasta`, `.helm` or similar file anywhere, no longer writes MOL data into it.
+
+To go back, install [1.4.5](https://github.com/ruzx/obsidian-chemedit/releases/tag/1.4.5): 1.5.0 changes nothing in your notes, and the older version ignores what it does not know.
+
 ### What's new in 1.4.5 (sync features from universal version)
 
 
@@ -271,7 +290,7 @@ procedure: |
 
 **Manual Installation**
 
-1. Download `main.js` and `manifest.json` from the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases).
+1. Download `main.js`, `manifest.json` and `styles.css` from the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases).
 2. Place them in your vault at `.obsidian/plugins/chemedit/`.
 3. Reload plugins and enable ChemEdit.
 

@@ -49,7 +49,7 @@ class ChemInlineWidget extends WidgetType {
                             
                             if (file && file instanceof TFile) {
                                 const format = file.extension.toLowerCase(); 
-                                const fileData = await this.plugin.app.vault.read(file);
+                                const fileData = await this.plugin.readStructureFile(file);
                                 
                                 if (format === 'svg') { 
                                     const extracted = extractDataFromSvg(fileData); 

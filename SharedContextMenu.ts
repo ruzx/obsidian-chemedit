@@ -80,9 +80,10 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                     new Notice("Properties copied (Offline)!"); 
                 } else {
                     // 2. Try PubChem Web Fetch
-                    new Notice("Fetching from Web...");
-                    const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/MolecularWeight,MolecularFormula/JSON`);
-                    if (res.status === 200) { 
+                    const online = plugin.settings?.onlineLookup !== false;
+                    if (online) new Notice("Fetching from Web...");
+                    const res = online ? await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/MolecularWeight,MolecularFormula/JSON`) : null;
+                    if (res?.status === 200) { 
                         const p = res.json.PropertyTable.Properties[0];
                         await navigator.clipboard.writeText(`Formula: ${p.MolecularFormula}, MW: ${p.MolecularWeight}`); 
                         new Notice("Properties copied (Web)!"); 

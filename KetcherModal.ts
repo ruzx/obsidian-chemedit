@@ -1,9 +1,10 @@
 // KetcherModal.ts
-import { App, Modal, Notice, Setting } from 'obsidian';
+import { App, Menu, Modal, Notice, Setting } from 'obsidian';
 import React from 'react';
 import ReactDOM from 'react-dom';
 import KetcherReact from './KetcherReact';
 import type ChemEditPlugin from './main';
+import { LINE_UP, checkKet, lineUpInKetcher, loadDraft, saveDraft, showInKetcher, type KetProblem } from './KetcherTools';
 import { extractDataFromSvg, embedDataInSvg, createRoot, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
 
 export class KetcherModal extends Modal {
@@ -14,9 +15,12 @@ export class KetcherModal extends Modal {
     ketcherInstance: any = null; 
     reactRoot: any = null; 
     isSavingAsFile: string | null = null;
-    opts: { title?: string; saveLabel?: string };
+    opts: { title?: string; saveLabel?: string; recovered?: boolean };
+    private changed = false; private saved = false; private closedByButton = false;
+    private watchTimer: number | undefined;
+    private onDrawingChange: () => void = () => {};
     
-    constructor(plugin: ChemEditPlugin, initialData: string, format: string, onSave: (data: string, isFile: boolean, format?: string) => void, opts: { title?: string; saveLabel?: string } = {}) {
+    constructor(plugin: ChemEditPlugin, initialData: string, format: string, onSave: (data: string, isFile: boolean, format?: string) => void, opts: { title?: string; saveLabel?: string; recovered?: boolean } = {}) {
         super(plugin.app); 
         this.opts = opts;
         this.plugin = plugin; 
@@ -58,7 +62,7 @@ export class KetcherModal extends Modal {
                     } 
                 } 
             }, 
-            onChange: () => {}
+            onChange: () => this.onDrawingChange()
         });
         
         if (createRoot) { 
@@ -72,6 +76,7 @@ export class KetcherModal extends Modal {
         btnContainer.setCssStyles({ display: "flex", justifyContent: "flex-end", marginTop: "10px", paddingTop: "10px", gap: "10px" });
         
         if (this.opts.title) this.setTitle(this.opts.title);
+        this.addTools(btnContainer, reactContainer);
         const saveBtn = btnContainer.createEl("button", { text: this.opts.saveLabel || "Save", cls: "mod-cta" }); 
         const saveFileBtn = btnContainer.createEl("button", { text: "Save as File..." }); 
         const cancelBtn = btnContainer.createEl("button", { text: "Cancel" });
@@ -153,8 +158,16 @@ export class KetcherModal extends Modal {
                                 if (this.isSavingAsFile) this.isSavingAsFile = this.isSavingAsFile.replace(/\.(sdf|rdf|cml)$/i, '.mol');
                                 break;
                             }
+                            case 'inchi': case 'smarts': case 'fasta': case 'sequence': case 'idt': case 'helm': case 'biln': {
+                                const getter = { inchi: 'getInchi', smarts: 'getSmarts', fasta: 'getFasta', sequence: 'getSequence', idt: 'getIdt' }[finalFormat];
+                                // never put MOL data into a file or block of another format
+                                if (!getter || typeof k[getter] !== 'function') { new Notice(`Ketcher cannot write ${finalFormat.toUpperCase()}. Nothing was changed; use "Save as File..." to keep this drawing in another format.`, 8000); return; }
+                                resultData = await k[getter]();
+                                break;
+                            }
                             default: 
                                 resultData = await k.getMolfile(); 
+                                finalFormat = 'mol'; // say what it is, so it never replaces a file of another format
                                 break;
                         }
                     }
@@ -179,6 +192,7 @@ export class KetcherModal extends Modal {
                 } else { 
                     this.onSave(resultData, false, finalFormat); 
                 }
+                this.saved = true;
                 this.close();
             } catch (e: any) { 
                 new Notice("Error saving from Ketcher."); 
@@ -201,10 +215,67 @@ export class KetcherModal extends Modal {
                 doSave(selectedFormat);
             }).open();
         };
-        cancelBtn.onclick = () => this.close();
+        cancelBtn.onclick = () => { this.closedByButton = true; this.close(); };
+    }
+
+    /** Check and Line up buttons, and a copy of the drawing while it is unsaved. */
+    private addTools(bar: HTMLElement, canvas: HTMLElement) {
+        const ready = () => !!this.ketcherInstance?.editor;
+        const checkBtn = bar.createEl("button", { text: "Check", cls: "chemedit-check-btn" });
+        const lineBtn = bar.createEl("button", { text: "Line up" });
+        lineBtn.title = "Line up the selected structures, arrows and texts, or everything if nothing is selected";
+        bar.createDiv({ cls: "chemedit-bar-space" });
+
+        let problems: KetProblem[] = [];
+        const showCheck = (ket: string) => {
+            try { problems = checkKet(ket); } catch { problems = []; checkBtn.setText("Check"); return; }
+            checkBtn.setText(problems.length ? `⚠ ${problems.length} to check` : "✓ Checked");
+            checkBtn.toggleClass("is-error", problems.some((p) => p.level === "error"));
+            checkBtn.title = problems.map((p) => p.message).join("\n") || "Nothing to report";
+        };
+        checkBtn.onclick = async (e) => {
+            if (!ready()) return;
+            try { showCheck(await this.ketcherInstance.getKet()); } catch { return; }
+            if (!problems.length) { new Notice("Nothing to report in this drawing"); return; }
+            const menu = new Menu();
+            for (const p of problems.slice(0, 15)) menu.addItem((i) => i.setTitle(p.message).setIcon(p.level === "error" ? "circle-x" : "info").onClick(() => showInKetcher(this.ketcherInstance, p.at)));
+            menu.showAtMouseEvent(e);
+        };
+        lineBtn.onclick = (e) => {
+            if (!ready()) return;
+            const menu = new Menu();
+            for (const [how, label] of LINE_UP) menu.addItem((i) => i.setTitle(label).onClick(async () => {
+                try { await lineUpInKetcher(this.ketcherInstance, how); } catch (err) { console.error("ChemEdit: line up failed", err); new Notice("Could not line up this drawing"); }
+            }));
+            menu.showAtMouseEvent(e);
+        };
+
+        // changes made while the drawing loads are not the user's
+        let touched = false;
+        for (const ev of ["pointerdown", "keydown", "paste", "drop"]) this.modalEl.addEventListener(ev, () => { touched = true; }, true);
+        this.onDrawingChange = () => {
+            if (touched) this.changed = true;
+            window.clearTimeout(this.watchTimer);
+            this.watchTimer = window.setTimeout(async () => {
+                if (!ready() || !canvas.isConnected) return;
+                try {
+                    const ket: string = await this.ketcherInstance.getKet();
+                    if (!canvas.isConnected || this.saved) return;
+                    showCheck(ket);
+                    if (this.changed) saveDraft(this.app, { ket, at: Date.now(), open: true });
+                } catch { /* half-drawn: the next change tries again */ }
+            }, 1200);
+        };
     }
     
     onClose() {
+        window.clearTimeout(this.watchTimer);
+        this.onDrawingChange = () => {};
+        if (this.changed || (this.saved && this.opts.recovered)) {
+            const d = this.saved ? null : loadDraft(this.app);
+            saveDraft(this.app, d ? { ...d, open: false } : null);
+            if (d && !this.closedByButton) new Notice('Closed without saving. The command "Recover the last unsaved drawing" brings it back.', 8000);
+        }
         try { 
             const editor = this.ketcherInstance?.editor; 
             if (editor) { 

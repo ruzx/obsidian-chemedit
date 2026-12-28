@@ -1,11 +1,11 @@
 // Additional file formats: RXN (V2000), SDF, ChemDraw CDXML, Ketcher KET.
 
 import { ELEMENTS, atomicNumber } from "./elements";
-import { Arrow, ArrowHead, ArrowKind, BondDisplay, BondStereo, ChemDoc, CdxmlObject, DoublePos, Shape, TextItem, addAtom, addBond, buildGraph, components, emptyDoc, mergeInto, newId, translateDoc, docBBox, hydrogenCount } from "./model";
+import { Atom, Arrow, ArrowHead, ArrowKind, BondDisplay, BondStereo, ChemDoc, CdxmlObject, DoublePos, Shape, TextItem, addAtom, addBond, buildGraph, components, emptyDoc, mergeInto, newId, translateDoc, docBBox, hydrogenCount } from "./model";
 import { parseMolfile, writeMolfile, normaliseScale, hasCoordinates } from "./molfile";
 import { layoutDoc, arrangeDoc } from "./layout";
 import { reactionRoles, Role, kekulize } from "./smiles";
-import { expandAbbreviations, lookupAbbreviation } from "./abbrev";
+import { expandAbbreviations, isReversedLabel, lookupAbbreviation } from "./abbrev";
 import { richRuns, runsToCdxml, plainOf } from "./richtext";
 import { journalStyle } from "./journals";
 
@@ -190,6 +190,8 @@ export function isotopeLabel(label: string) {
   return { heavy, attach: reversed ? heavy.length - 1 : 0, reversed };
 }
 
+/** Element symbols that are never used as placeholders (unlike Y, W, V, U or Ar). */
+const ELEMENT_LABEL = new Set("H F Cl Br I Li Na K Cs Mg Zn Cu Ag Au Ni Pd Pt Co Rh Ir Fe Ru Os Mn Re Cr Mo Ti Zr Sc Al Sn Hg Sm Yb Ce In Bi".split(" "));
 const NICK_TYPES = new Set(["Nickname", "Fragment", "GenericNickname", "Unspecified", "Anonymous", "Formula", "ElementList", "ElementListNickname", "AnonymousAlternativeGroup", "NamedAlternativeGroup", "MultiAttachment", "VariableAttachment", "LinkNode"]);
 
 /** Read a CDXML element tree (also produced by the binary CDX reader). With the source text, remember the file for faithful saving. */
@@ -298,7 +300,9 @@ export function parseCdxmlTree(root: XNode, sourceText?: string): ChemDoc {
         const t = txt || (n.attr.GenericNickname ?? "R");
         a = addAtom(doc, "*", p.x, p.y, { label: t, labelFixed: !!txt });
         if (right) a.labelSide = "r";
-        const ex = lookupAbbreviation(t);
+        // ChemDraw also stores plain “Cl”, “H” or “Pd” this way (e.g. in pasted drawings); without this they would be
+        // missing from the formula. The label itself stays, so the file is written back unchanged.
+        const ex = lookupAbbreviation(t) ?? (ELEMENT_LABEL.has(t) ? `[${t}]` : null);
         if (ex) a.expand = ex;
       } else {
         a = addAtom(doc, ELEMENTS[z - 1] ?? "C", p.x, p.y, { charge: parseInt(n.attr.Charge ?? "0") || 0 });
@@ -320,7 +324,7 @@ export function parseCdxmlTree(root: XNode, sourceText?: string): ChemDoc {
       if (label && label.attr.p && !/Above|Below/.test(vAlign)) {
         const r = cdRuns(label);
         // ChemDraw shows a right-justified group label reversed (CF3 → F3C, CO2Me → MeO2C)
-        if (right && (type === "Fragment" || type === "Nickname" || (type === "Unspecified" && n.children.some((c) => c.tag === "fragment"))) && r.chunks.filter((c) => c.t.trim()).length === 1 && /^([A-Z][a-z]?\d*){2,}$/.test(r.plain.trim())) {
+        if (right && (type === "Fragment" || type === "Nickname" || (type === "Unspecified" && n.children.some((c) => c.tag === "fragment"))) && r.chunks.filter((c) => c.t.trim()).length === 1 && /^([A-Z][a-z]?\d*){2,}$/.test(r.plain.trim()) && !isReversedLabel(r.plain.trim())) {
           const rev = (r.plain.trim().match(/[A-Z][a-z]?\d*/g) ?? []).reverse().join("");
           const ch = r.chunks.find((c) => c.t.trim())!;
           r.rich = (ch.face & 96) === 96 ? rev.replace(/([A-Za-z)\]])(\d+)/g, "$1<sub>$2</sub>") : rev;
@@ -880,7 +884,12 @@ export function writeCdxmlFaithful(doc: ChemDoc): string | null {
 
 /** CDXML for the atoms, bonds, texts, pluses, shapes, frames and arrows of a drawing (the inside of a page). */
 function cdxmlBody(src: ChemDoc, o: { BL?: number; ox?: number; oy?: number; startId?: number; palette: string[]; fixedPalette?: boolean }): { body: string } {
-  const doc = expandAbbreviations(src);
+  // a group with one bond stays a label (Boc, OMe …) with its atoms inside, as ChemDraw writes it; others are expanded
+  // “Pd” or “Cl” kept as a label is written as the element it is
+  src = { ...src, atoms: src.atoms.map((a) => { const el = a.label && /^\[([A-Z][a-z]?)\]$/.exec(a.expand ?? "")?.[1]; if (!el) return a; const { label: _l, expand: _e, labelFixed: _f, ...rest } = a; return { ...rest, el, hCount: 0 }; }) };
+  const g0 = buildGraph(src);
+  const inner = (a: Atom) => !!a.label && !!a.expand && g0.adj.get(a.id)!.length === 1;
+  const doc = expandAbbreviations(src, new Set(src.atoms.filter((a) => a.expand && !inner(a)).map((a) => a.id)));
   const g = buildGraph(doc);
   const st = doc.style;
   const BL = o.BL ?? st?.bondLength ?? 14.4;
@@ -900,6 +909,22 @@ function cdxmlBody(src: ChemDoc, o: { BL?: number; ox?: number; oy?: number; sta
   };
   const labelSize = st?.labelSize ?? 10, capSize = st?.captionSize ?? 10;
   let id = o.startId ?? 1000;
+  /** the atoms behind a group label, with the point where the outside bond comes in */
+  const groupFragment = (a: Atom): string => {
+    const at = g.adj.get(a.id)![0], nb = at && g.atomById.get(at.nb);
+    if (!nb) return "";
+    const mini = expandAbbreviations({ ...emptyDoc(), atoms: [{ id: nb.id, el: "C", x: nb.x, y: nb.y, charge: 0 }, { ...a }], bonds: [{ ...at.bond }] });
+    if (mini.atoms.length < 2) return "";
+    const mg = buildGraph(mini), ids = new Map<number, number>();
+    let s = `<fragment id="${id++}">`;
+    for (const m of mini.atoms) {
+      const k = id++; ids.set(m.id, k);
+      if (m.id === nb.id) { s += `<n id="${k}" p="${P(m.x, m.y)}" NodeType="ExternalConnectionPoint"/>`; continue; }
+      s += `<n id="${k}" p="${P(m.x, m.y)}"${m.el !== "C" ? ` Element="${atomicNumber(m.el)}" NumHydrogens="${hydrogenCount(mg, m)}"` : ""}${m.charge ? ` Charge="${m.charge}"` : ""}/>`;
+    }
+    for (const b of mini.bonds) s += `<b id="${id++}" B="${ids.get(b.a)}" E="${ids.get(b.b)}"${b.order !== 1 ? ` Order="${b.order === 4 ? "1.5" : b.order}"` : ""}/>`;
+    return s + "</fragment>";
+  };
   const nid = new Map<number, number>(), bid2 = new Map<number, number>();
   let body = "";
   for (const comp of components(doc, g)) {
@@ -915,7 +940,9 @@ function cdxmlBody(src: ChemDoc, o: { BL?: number; ox?: number; oy?: number; sta
       const h = hydrogenCount(g, a);
       const showLabel = a.el !== "C" || !!a.showLabel || g.adj.get(aid)!.length === 0 || a.charge !== 0;
       if (a.hCount !== undefined || showLabel) attrs += ` NumHydrogens="${h}"`;
-      if (a.el === "*") attrs += ` NodeType="GenericNickname" GenericNickname="${esc(a.label ?? "R")}"`;
+      const group = a.el === "*" && a.label && a.expand ? groupFragment(a) : "";
+      if (group) attrs += ` NodeType="Fragment"`;
+      else if (a.el === "*") attrs += ` NodeType="GenericNickname" GenericNickname="${esc(a.label ?? "R")}"`;
       if (a.highlight) attrs += cidx(a.highlight).replace("color", "highlightColor");
       body += `<n ${attrs}`;
       if (showLabel) {
@@ -924,7 +951,13 @@ function cdxmlBody(src: ChemDoc, o: { BL?: number; ox?: number; oy?: number; sta
         const hs = h && a.el !== "*" ? "H" + (h > 1 ? h : "") : "";
         const lab = right && a.el !== "*" ? hs + main : main + hs;
         const just = right ? "Right" : "Left";
-        body += `><t p="${P(a.x - (right ? -0.2 : 0.2), a.y + 0.25)}" LabelJustification="${just}" LabelAlignment="${just}"><s font="3" size="${labelSize}" face="96"${cidx(a.color)}>${esc(lab)}</s></t></n>`;
+        const cl = a.cdLabel, own = cl && plainOf(richRuns(cl.text)) === lab ? cl : null;
+        if (own) {
+          // the label as it was drawn: its place, size and italic or coloured parts
+          const j = own.align === "right" ? "Right" : own.align === "center" ? "Center" : "Left", face = (own.bold ? 1 : 0) | (own.italic ? 2 : 0);
+          const xml = richRuns(own.text).map((r) => `<s font="3" size="${own.size ?? labelSize}" face="${(r.b ? 1 : 0) | (r.i ? 2 : 0) | (r.sub ? 32 : 0) | (r.sup ? 64 : 0) | face}"${r.c ? cidx(r.c) : cidx(a.color)}>${esc(r.t)}</s>`).join("");
+          body += `>${group}<t p="${P(a.x + own.dx, a.y + own.dy)}" LabelJustification="${j}" LabelAlignment="${j}">${xml}</t></n>`;
+        } else body += `>${group}<t p="${P(a.x - (right ? -0.2 : 0.2), a.y + 0.25)}" LabelJustification="${just}" LabelAlignment="${just}"><s font="3" size="${labelSize}" face="96"${cidx(a.color)}>${esc(lab)}</s></t></n>`;
       } else body += "/>";
     }
     for (const b of doc.bonds) {

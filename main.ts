@@ -43,6 +43,9 @@ export { embedDataInSvg, extractDataFromSvg } from './utils';
 import { extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg } from './utils';
 import { NmrBlock, nmrBlock } from './NmrView';
 import { Mol3DModal } from './Mol3D';
+import { CDX_VIEW_TYPE, CdxFileView, editCdxCopy, isOfficeFile, openOffice, pickOfficeFile, readStructureFile, saveStructureFile } from './ChemDrawFiles';
+import { CheckModal, activeEditor, announceDraft, checkFile, checkNote, loadDraft, splitNamedSmiles } from './KetcherTools';
+import { UNITS_BLOCK, renderUnits } from './universal/units/block';
 
 export default class ChemEditPlugin extends Plugin {
     settings: ChemEditSettings;
@@ -65,7 +68,10 @@ export default class ChemEditPlugin extends Plugin {
     dashboardRibbonEl: HTMLElement | null = null;
     navigatorRibbonEl: HTMLElement | null = null;
 
-    getSupportedExts(): string[] { return this.settings.supportedEmbedExtensions.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0); }
+    getSupportedExts(): string[] { return [...new Set([...this.settings.supportedEmbedExtensions.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0), 'cdx'])]; }
+
+    /** Text of a structure file; binary .cdx files come as CDXML. */
+    readStructureFile(file: TFile): Promise<string> { return readStructureFile(this, file); }
 
     async onload() {
         ChemDataEngine.init();
@@ -89,6 +95,7 @@ export default class ChemEditPlugin extends Plugin {
 
         // --- NEW: LOAD SCRIPT ENGINE AFTER VAULT IS READY ---
         this.app.workspace.onLayoutReady(async () => {
+            announceDraft(this.app);
             if (this.settings.enableScripting) {
                 this.scriptEngine = new ChemScriptEngine(this);
                 await this.scriptEngine.loadScripts();
@@ -121,7 +128,7 @@ export default class ChemEditPlugin extends Plugin {
         }
         new KetcherModal(this, openData, openFormat, async (newData: string, isFile: boolean, newFormat?: string) => {
             if (isFile) { new Notice(`Saved as new file: ${newData}. Please update the link.`); return; }
-            await this.app.vault.modify(file, newData);
+            if (!(await saveStructureFile(this, file, newData, newFormat || format))) return;
             setHtml(wrapper, `<span class="color-text-muted">Updating...</span>`);
             if ((newFormat || format) === 'svg') {
                 wrapper.empty(); 
@@ -139,7 +146,9 @@ export default class ChemEditPlugin extends Plugin {
 
     private registerViewsAndProcessors() {
         this.registerView(CHEM_FILE_VIEW_TYPE, (leaf) => new ChemFileView(leaf, this));
-        this.registerExtensions(this.getSupportedExts().filter(ext => !['svg', 'md', 'canvas', 'png', 'jpg', 'jpeg', 'pdf'].includes(ext)), CHEM_FILE_VIEW_TYPE);
+        this.registerExtensions(this.getSupportedExts().filter(ext => !['svg', 'md', 'canvas', 'png', 'jpg', 'jpeg', 'pdf', 'cdx'].includes(ext)), CHEM_FILE_VIEW_TYPE);
+        this.registerView(CDX_VIEW_TYPE, (leaf) => new CdxFileView(leaf, this));
+        try { this.registerExtensions(['cdx'], CDX_VIEW_TYPE); } catch { /* another plugin already opens .cdx files */ }
         this.registerEditorExtension(buildLivePreviewPlugin(this));
 
         if (this.settings.enableEln) {
@@ -156,6 +165,7 @@ export default class ChemEditPlugin extends Plugin {
             }));
             const calc = new CalcRenderer(this.uni);
             this.registerMarkdownCodeBlockProcessor("chem-calc", (src, el, ctx) => calc.render("chem-calc", src, el, ctx));
+            this.registerMarkdownCodeBlockProcessor("chem-units", (src, el) => renderUnits(el, src));
             this.registerMarkdownCodeBlockProcessor("eln", async (source, el, ctx) => { const r = new SharedElnRenderer(this); await r.renderElnBlock(source, el, ctx); });
             this.registerMarkdownCodeBlockProcessor("polymer-eln", async (source, el, ctx) => { const r = new PolymerElnRenderer(this); await r.renderPolymerBlock(source, el, ctx); });
             this.registerMarkdownCodeBlockProcessor("bio-eln", async (source, el, ctx) => { const r = new BioElnRenderer(this); await r.renderBioBlock(source, el, ctx); });
@@ -203,7 +213,7 @@ export default class ChemEditPlugin extends Plugin {
             }
         });
 
-        const reservedBlocks = new Set(['svg', 'smiles', 'chem-nmr', 'eln', 'md', 'chem-db', 'chem-gallery', 'eln-gallery', 'polymer-eln', 'bio-eln', 'analytical-eln', 'org-helpers', 'matrix-eln', 'synthesis-map', 'synthesis-plan', 'chem-calc', 'eln-board', 'chem-attach']);
+        const reservedBlocks = new Set(['svg', 'smiles', 'chem-nmr', 'eln', 'md', 'chem-db', 'chem-gallery', 'eln-gallery', 'polymer-eln', 'bio-eln', 'analytical-eln', 'org-helpers', 'matrix-eln', 'synthesis-map', 'synthesis-plan', 'chem-calc', 'eln-board', 'chem-attach', 'chem-units']);
         const allCodeblocks = [...new Set(["mol", "cdxml", "ket", "sdf", "rxn", "inchi", "smarts", "fasta", "sequence", "idt", "helm", "biln", ...this.getSupportedExts()])];
         allCodeblocks.forEach(fmt => { if (!reservedBlocks.has(fmt)) { this.registerMarkdownCodeBlockProcessor(fmt, (s, e, c) => this.renderer.processFileCodeblock(s, e, c, fmt)); } });
 
@@ -219,9 +229,7 @@ export default class ChemEditPlugin extends Plugin {
                 grid.setCssStyles({ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(140px, 1fr))`, gap: "10px", margin: "10px 0" });
                 
                 for (const line of lines) {
-                    const match = line.match(/^([^|#]+)(?:[|#]\s*(.*))?$/);
-                    const smiles = match ? match[1].trim() : line;
-                    const name = match && match[2] ? match[2].trim() : "";
+                    const { smiles, name } = splitNamedSmiles(line);
                     
                     const cell = grid.createDiv(); 
                     cell.setCssStyles({ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" });
@@ -233,9 +241,7 @@ export default class ChemEditPlugin extends Plugin {
                     }
                 }
             } else { 
-                const match = cleanSmiles.match(/^([^|#]+)(?:[|#]\s*(.*))?$/);
-                const smiles = match ? match[1].trim() : cleanSmiles;
-                const name = match && match[2] ? match[2].trim() : "";
+                const { smiles, name } = splitNamedSmiles(cleanSmiles);
                 
                 const wrap = el.createDiv({ attr: { style: "display: flex; flex-direction: column; align-items: center;" }});
                 this.renderer.renderSmilesBlock(smiles, wrap, ctx, false, this.settings.width, this.settings.height); 
@@ -296,10 +302,7 @@ export default class ChemEditPlugin extends Plugin {
                     const lines = match[1].trim().split(/[\r\n]+/);
                     for (const line of lines) {
                         if (!line.trim()) continue;
-                        const nameMatch = line.match(/^([^|#]+)(?:[|#]\s*(.*))?$/);
-                        const smiles = nameMatch ? nameMatch[1].trim() : line.trim();
-                        const name = nameMatch && nameMatch[2] ? nameMatch[2].trim() : "";
-                        structures.push({ smiles, name });
+                        structures.push(splitNamedSmiles(line));
                     }
                 }
                 
@@ -508,6 +511,19 @@ ${masterFragments}
             }
         });
 
+        this.addCommand({ id: 'open-office-drawings', name: 'Open ChemDraw drawings from a Word, PowerPoint or Excel file', callback: () => pickOfficeFile(this) });
+        this.addCommand({ id: 'check-structures', name: 'Check structures (this note or file)', checkCallback: (checking) => {
+            const view = this.app.workspace.getActiveViewOfType(MarkdownView), file = this.app.workspace.getActiveFile();
+            const chem = !view && file && (file.extension.toLowerCase() === 'cdx' || ['mol', 'sdf', 'rxn', 'cdxml', 'ket'].includes(file.extension.toLowerCase()));
+            if (!view && !chem) return false;
+            if (!checking) void (async () => {
+                if (view) new CheckModal(this.app, await checkNote(this, view.editor.getValue(), view.file?.path ?? ''), (line) => { view.editor.setCursor({ line, ch: 0 }); view.editor.focus(); }).open();
+                else if (file) new CheckModal(this.app, await checkFile(this, file)).open();
+            })();
+            return true;
+        } });
+        this.addCommand({ id: 'recover-drawing', name: 'Recover the last unsaved drawing', callback: () => this.recoverDrawing() });
+        this.addCommand({ id: 'insert-units', name: 'Insert units and uncertainty calculator', editorCallback: (editor: Editor) => editor.replaceSelection(UNITS_BLOCK) });
         this.addCommand({ id: 'report-problem', name: 'Report a problem or suggestion', callback: () => openFeedback(this.uni) });
         if (this.settings.enableEln) {
             this.addCommand({ id: 'open-lab', name: 'Open lab workspace (overview)', callback: () => { void this.openLab('overview'); } });
@@ -635,18 +651,35 @@ ${masterFragments}
         });
     }
 
+    /** Open the drawing that was not saved; saving puts it in the current note, or in a new .ket file. */
+    private recoverDrawing() {
+        const d = loadDraft(this.app);
+        if (!d) { new Notice('There is no unsaved drawing.'); return; }
+        const editor = activeEditor(this.app);
+        new KetcherModal(this, d.ket, 'ket', async (data, isFile, format) => {
+            if (editor) { editor.replaceSelection(isFile ? `!${data}\n` : `\`\`\`${format || 'ket'}\n${data}\n\`\`\`\n`); return; }
+            if (!isFile) await this.uni.saveExport('Recovered drawing.ket', data);
+        }, { title: `Unsaved drawing from ${new Date(d.at).toLocaleString()}`, recovered: true }).open();
+    }
+
     private registerContextMenus() {
         if (this.settings.enableContextMenu) {
             this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
                 if (file instanceof TFile) {
                     const ext = file.extension.toLowerCase();
+                    if (isOfficeFile(file.name)) {
+                        menu.addItem((item) => item.setTitle('Open ChemDraw drawings inside').setIcon('hexagon').onClick(async () => {
+                            await openOffice(this, file.name, await this.app.vault.readBinary(file), file.parent?.path ?? '', activeEditor(this.app));
+                        }));
+                    }
+                    if (ext === 'cdx') menu.addItem((item) => item.setTitle('Edit a copy (.cdxml)').setIcon('hexagon').onClick(() => { void editCdxCopy(this, file); }));
                     if (ext === 'svg') {
                         menu.addItem((item) => {
                             item.setTitle("Edit SVG in Ketcher").setIcon("hexagon").onClick(async () => {
                                 const data = await this.app.vault.read(file);
                                 const extracted = extractDataFromSvg(data);
                                 if (extracted) {
-                                    new KetcherModal(this, data, "svg", async (newData) => { await this.app.vault.modify(file, newData); new Notice(`Saved ${file.name}`); }).open();
+                                    new KetcherModal(this, data, "svg", async (newData, isFile, newFormat) => { if (!isFile && await saveStructureFile(this, file, newData, newFormat || "svg")) new Notice(`Saved ${file.name}`); }).open();
                                 } else { new Notice("This SVG does not contain editable Ketcher metadata."); }
                             });
                         });

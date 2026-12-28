@@ -2,6 +2,7 @@
 import { Notice, TFile, ItemView, setIcon, requestUrl, moment } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
+import { saveStructureFile } from './ChemDrawFiles';
 import { calculateMwOffline } from './SharedEln';
 
 export function initCanvasBridge(plugin: ChemEditPlugin) {
@@ -113,10 +114,10 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
         const node = selectedNodes[0];
         if (node.text !== undefined && actionType === 'draw') {
             const textVal = node.text.trim();
-            new Notice("Resolving Structure from Web...");
+            if (plugin.settings.onlineLookup) new Notice("Resolving Structure from Web...");
             let smi = textVal;
             if (!/^[A-Za-z0-9@+\-\[\]\(\)\\\/=#%]+$/.test(textVal) || !/[CNOcno]/.test(textVal)) {
-                try {
+                if (plugin.settings.onlineLookup) try {
                     const opsin = await requestUrl(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(textVal)}.smi`);
                     if (opsin.status === 200) smi = opsin.text.trim();
                 } catch(e) {}
@@ -158,7 +159,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
         new Notice("Calculating Properties...");
         const props = await calculateMwOffline(smilesData, plugin);
         let iupac = "";
-        try {
+        if (plugin.settings.onlineLookup) try {
             const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
             if (res.status === 200) iupac = res.json.PropertyTable.Properties[0].IUPACName;
         } catch(e) {}
@@ -176,8 +177,26 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
     }
 
     if (actionType === 'draw') {
-        plugin.api.ketcher.openEditor(initialData, "svg", async (newData, isFile) => {
+        // a .mol or .cdxml file is saved in its own format, never as a picture
+        const ext = isEdit && tfile ? tfile.extension.toLowerCase() : "svg";
+        plugin.api.ketcher.openEditor(initialData, ext, async (newData, isFile, newFormat) => {
             if (isFile) { new Notice("Cannot 'Save as file' from Canvas mode."); return; }
+
+            if (isEdit && tfile && ext !== "svg") {
+                if (!(await saveStructureFile(plugin, tfile, newData, newFormat || ext))) return;
+                window.setTimeout(() => {
+                    if (typeof nodeToUpdate.render === 'function') nodeToUpdate.render();
+                    canvas.requestSave();
+                }, 150);
+                new Notice("Structure Updated");
+                return;
+            }
+            if (newFormat && newFormat !== "svg") {
+                // no picture could be made: keep the drawing, but not inside an .svg file
+                if (isEdit && tfile) { await saveStructureFile(plugin, tfile, newData, newFormat); return; }
+                await plugin.uni.saveExport(`Structure.${newFormat}`, newData);
+                return;
+            }
 
             // 1. APPLY CHEMDRAW STYLING
             newData = applyChemDrawStyle(newData);

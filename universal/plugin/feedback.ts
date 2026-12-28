@@ -3,6 +3,7 @@
 
 import * as OB from "obsidian";
 import { App, Modal, Notice, Setting } from "obsidian";
+import { REPORT_KINDS as KINDS, reportTitle, issueUrl, scrubPaths, type ReportKind as Kind } from "../chem/report";
 
 const PLAT = OB.Platform as unknown as Record<string, boolean | undefined>;
 
@@ -35,8 +36,6 @@ export function captureErrors(): () => void {
 /** What the feedback modal needs from the plugin object (both versions provide it). */
 export interface FeedbackHost { app: App; manifest: { id: string; version: string; name?: string }; settings: object; repoUrl?: string }
 const DEFAULT_REPO = "https://github.com/ruzx/obsidian-chemedit";
-const KINDS = { bug: "Bug", suggestion: "Suggestion", question: "Question" } as const;
-type Kind = keyof typeof KINDS;
 
 function systemInfo(p: FeedbackHost): string {
   const s = p.settings as Record<string, unknown>;
@@ -49,27 +48,17 @@ function systemInfo(p: FeedbackHost): string {
     `Obsidian API: ${(OB as unknown as { apiVersion?: string }).apiVersion ?? "unknown"}`,
     `Platform: ${plat || "unknown"}`,
     set ? `Settings: ${set}` : "",
-    errs.length ? "Recent ChemEdit errors:\n" + errs.map((e) => "  " + e).join("\n") : "Recent ChemEdit errors: none",
+    errs.length ? "Recent ChemEdit errors:\n" + errs.map((e) => "  " + scrubPaths(e)).join("\n") : "Recent ChemEdit errors: none",
   ].filter(Boolean).join("\n");
 }
 
 export function buildReport(p: FeedbackHost, kind: Kind, text: string, withInfo: boolean): { title: string; body: string } {
-  const first = text.trim().split(/\r?\n/)[0] ?? "";
-  const title = `[${KINDS[kind]}] ${first.slice(0, 80) || "(no title)"}`;
+  const title = reportTitle(kind, text);
   const body = text.trim() + (withInfo ? "\n\n---\n" + systemInfo(p) : "");
   return { title, body };
 }
 
-/** Prefilled “new issue” URL; the body is cut so that the whole URL stays below 7000 characters. */
-export function issueUrl(repo: string, title: string, body: string): { url: string; truncated: boolean } {
-  const base = `${repo.replace(/\/$/, "")}/issues/new?title=${encodeURIComponent(title)}&body=`;
-  const max = 7000 - base.length;
-  let b = body, truncated = false;
-  const note = "\n\n[…truncated — full text was copied to the clipboard]";
-  while (encodeURIComponent(b).length > max && b.length > 20) { b = b.slice(0, Math.floor(b.length * 0.9)); truncated = true; }
-  if (truncated) { while (encodeURIComponent(b + note).length > max && b.length > 20) b = b.slice(0, b.length - 20); b += note; }
-  return { url: base + encodeURIComponent(b), truncated };
-}
+export { issueUrl };
 
 export class FeedbackModal extends Modal {
   private kind: Kind = "bug";
@@ -89,7 +78,7 @@ export class FeedbackModal extends Modal {
     const ta = c.createEl("textarea", { cls: "ce-fb-text", attr: { rows: "7", placeholder: "What happened, or what would you like? The first line becomes the title. For a bug: what you did, what you expected, what you saw." } });
     ta.value = this.text;
     ta.oninput = () => { this.text = ta.value; };
-    new Setting(c).setName("Include system info").setDesc("Plugin and Obsidian version, platform, a few settings and recent ChemEdit errors (no note content, no vault names).")
+    new Setting(c).setName("Include system info").setDesc("Plugin and Obsidian version, platform, a few settings and recent ChemEdit errors (no note content, file names or structures). GitHub reports are public.")
       .addToggle((t) => t.setValue(this.info).onChange((v) => { this.info = v; prev.toggleClass("ce-hidden", !v); prev.setText(systemInfo(this.plugin)); }));
     const prev = c.createEl("pre", { cls: "ce-fb-info", text: systemInfo(this.plugin) });
     const row = new Setting(c);
@@ -97,7 +86,7 @@ export class FeedbackModal extends Modal {
     row.addButton((b) => b.setButtonText("Open GitHub issue").setCta().onClick(async () => {
       if (!this.text.trim()) { new Notice("Write a few words first"); return; }
       const { title, body } = buildReport(this.plugin, this.kind, this.text, this.info);
-      const { url, truncated } = issueUrl(this.plugin.repoUrl || DEFAULT_REPO, title, body);
+      const { url, truncated } = issueUrl(this.plugin.repoUrl || DEFAULT_REPO, title, body, PLAT.isWin ? 1900 : 7000); // Windows passes only about 2000 characters to the browser
       if (truncated) await this.copy();
       window.open(url, "_blank");
       if (truncated) new Notice("The text was long — the full report is on your clipboard");

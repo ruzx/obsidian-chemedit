@@ -23,6 +23,9 @@ export const ABBREVIATIONS: Record<string, string> = {
   PMB: "Cc1ccc(OC)cc1", Tr: "C(c1ccccc1)(c1ccccc1)c1ccccc1", Trt: "C(c1ccccc1)(c1ccccc1)c1ccccc1",
   Mes: "c1c(C)cc(C)cc1C", Bpin: "B1OC(C)(C)C(C)(C)O1", BPin: "B1OC(C)(C)C(C)(C)O1", "B(OH)2": "B(O)O",
   Py: "c1ccccn1", PPh2: "P(c1ccccc1)c1ccccc1", PPh3: "[P+](c1ccccc1)(c1ccccc1)c1ccccc1", MOM: "COCOC" , OMOM: "OCOC",
+  OnBu: "OCCCC", CO2nBu: "C(=O)OCCCC", CO2iPr: "C(=O)OC(C)C", CO2Bn: "C(=O)OCc1ccccc1", CO2Ph: "C(=O)Oc1ccccc1",
+  SO2Me: "S(=O)(=O)C", SO2Ph: "S(=O)(=O)c1ccccc1", SO2NH2: "S(=O)(=O)N", NHTs: "NS(=O)(=O)c1ccc(C)cc1", NHMs: "NS(=O)(=O)C", NHBn: "NCc1ccccc1",
+  NHPh: "Nc1ccccc1", NOMe: "NOC", NPhth: "N1C(=O)c2ccccc2C1=O",
   THP: "C1CCCCO1", OTHP: "OC1CCCCO1", Ad: "C12CC3CC(CC(C3)C1)C2",
 };
 
@@ -34,12 +37,22 @@ const REVERSED: Record<string, string> = {
   COCl: "ClOC", CONH2: "H2NOC", CH2OH: "HOH2C", OTs: "TsO", OMs: "MsO", OTf: "TfO", SO3H: "HO3S",
   SO2Cl: "ClO2S", OTMS: "TMSO", OTBS: "TBSO", OTIPS: "TIPSO", Bpin: "pinB", BPin: "pinB", "B(OH)2": "(HO)2B",
   PPh2: "Ph2P", PPh3: "Ph3P", OMOM: "MOMO", OTHP: "THPO", N3: "N3",
+  OnBu: "nBuO", CO2nBu: "nBuO2C", CO2iPr: "iPrO2C", CO2Bn: "BnO2C", CO2Ph: "PhO2C", SO2Me: "MeO2S", SO2Ph: "PhO2S", SO2NH2: "H2NO2S",
+  NHTs: "TsHN", NHMs: "MsHN", NHBn: "BnHN", NHPh: "PhHN", NOMe: "MeON", NPhth: "PhthN",
 };
 
 export function lookupAbbreviation(label: string): string | null {
   if (ABBREVIATIONS[label]) return ABBREVIATIONS[label];
   const k = Object.keys(ABBREVIATIONS).find((x) => x.toLowerCase() === label.toLowerCase());
-  return k ? ABBREVIATIONS[k] : null;
+  if (k) return ABBREVIATIONS[k];
+  // written from the other side: MeO, AcO, MeO2C, PhthN …
+  const r = Object.keys(REVERSED).find((x) => REVERSED[x] === label);
+  return r ? ABBREVIATIONS[r] ?? null : null;
+}
+
+/** Is this already the form that reads towards the bond on its right (MeO, MeO2C, HN …)? */
+export function isReversedLabel(label: string): boolean {
+  return label !== "CN" && label !== "NC" && (Object.values(REVERSED).includes(label) || /HN$/.test(label));
 }
 
 /** Label text as drawn when the attachment bond comes from the right. */

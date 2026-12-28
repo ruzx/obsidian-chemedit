@@ -1,12 +1,13 @@
 // Attachments shown inside experiment notes: spectra (JCAMP-DX), tables (.xlsx/.csv), PDFs, images and other files.
 // Plain DOM so the desktop/web app and the Obsidian plugin use the same code.
-import { parseJcamp, type MiniSpectrum } from "./jcamp";
+import type { MiniSpectrum } from "./jcamp";
+import { readSpectra } from "./spectra";
 import { readXlsx, readDelimited, toTsv, type Sheet } from "./xlsx";
 
 export type AttachKind = "spectrum" | "table" | "image" | "pdf" | "file";
 export function attachKind(name: string): AttachKind {
   const ext = name.toLowerCase().split(".").pop() ?? "";
-  if (["jdx", "dx", "jcamp", "jcm"].includes(ext)) return "spectrum";
+  if (["jdx", "dx", "jcamp", "jcm", "mnova", "spc", "nmredata"].includes(ext)) return "spectrum";
   if (["xlsx", "xlsm", "csv", "tsv"].includes(ext)) return "table";
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext)) return "image";
   if (ext === "pdf") return "pdf";
@@ -52,10 +53,21 @@ export async function renderAttachment(host: HTMLElement, name: string, data: Ar
   if (opts.caption) box.append(el("div", "ce-att-cap", opts.caption));
   try {
     if (kind === "spectrum") {
-      const s = parseJcamp(new TextDecoder().decode(data));
-      body.append(plotSpectrum(s, opts.height ?? 220));
-      const meta = s.meta.filter(([k]) => /title|nucleus|frequency|solvent|date|instrument|data type/i.test(k)).map(([k, v]) => `${k}: ${v}`).join(" · ");
-      if (meta) box.append(el("div", "ce-att-meta", meta));
+      const all = await readSpectra(name, data);
+      if (!all.length) throw new Error("no spectrum found in it");
+      let s = all[0];
+      const tabs = el("div", "ce-att-tabs"), plot = el("div"), info = el("div", "ce-att-meta");
+      const show = (i: number) => {
+        s = all[i];
+        tabs.querySelectorAll("button").forEach((b, k) => b.classList.toggle("on", k === i));
+        plot.replaceChildren(plotSpectrum(s, opts.height ?? 220));
+        info.textContent = s.meta.filter(([k]) => /title|nucleus|frequency|solvent|date|instrument|data type/i.test(k)).map(([k, v]) => `${k}: ${v}`).join(" · ");
+        info.hidden = !info.textContent;
+      };
+      if (all.length > 1) all.forEach((q, i) => { const b = el("button", "", `${i + 1}. ${q.kind === "NMR" ? q.nucleus || "NMR" : q.kind}`); b.title = q.title; b.onclick = () => show(i); tabs.append(b); });
+      show(0);
+      body.append(tabs, plot);
+      box.append(info);
       tools.append(btn("Copy XY", "Copy the data points (x, y) for Excel", async () => {
         const n = s.x.length, lines: string[] = [];
         for (let i = 0; i < n; i++) lines.push(`${s.x[i]}\t${s.y[i]}`);

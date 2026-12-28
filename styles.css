@@ -2475,3 +2475,27 @@ g.ce-sp-reag{color:var(--text-normal)}
   .chemedit-print-label-inner{text-align:center;font-family:sans-serif}
   .chemedit-print-label-name{font-size:10px;margin-top:5px;font-weight:bold}
 }
+
+/* 1.5.0: ChemDraw files, Office drawings, drawing check, units */
+.chemedit-own-drawing{color:var(--text-normal);text-align:center;max-width:100%}
+.chemedit-own-drawing svg{max-width:100%;height:auto}
+.chemedit-cdx-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 0 12px}
+.chemedit-cdx-body{overflow:auto}
+.chemedit-office-modal{width:min(860px,90vw)}
+.chemedit-office-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:12px 0}
+.chemedit-office-grid .chemedit-office-item{display:flex;flex-direction:column;justify-content:space-between;gap:8px;height:200px;padding:10px;overflow:hidden;white-space:normal}
+.chemedit-office-item .chemedit-own-drawing{flex:1;min-height:0;width:100%}
+.chemedit-office-item .chemedit-own-drawing svg{max-height:150px}
+.chemedit-bar-space{flex:1}
+.chemedit-check-btn.is-error{color:var(--text-error)}
+.chemedit-check-name{font-weight:var(--font-semibold);margin-top:10px;overflow-wrap:anywhere}
+.chemedit-check-name.is-link{cursor:pointer;color:var(--text-accent)}
+.chemedit-check-list{margin:4px 0 0}
+.chemedit-check-list li.is-error{color:var(--text-error)}
+.ce-units{width:100%;font-variant-numeric:tabular-nums}
+.ce-units td{padding:4px 10px}
+.ce-units .ce-units-in{font-family:var(--font-monospace);font-size:var(--font-ui-small)}
+.ce-units .ce-units-note{color:var(--text-muted);font-size:var(--font-ui-small)}
+.ce-units .ce-units-out{font-weight:var(--font-semibold)}
+.ce-units .ce-units-err{color:var(--text-error)}
+.ce-units-rel{color:var(--text-muted);font-weight:var(--font-normal)}

@@ -1,5 +1,6 @@
 // "Insert ChemEdit block…" picker — one place to discover every embeddable block.
 
+import { UNITS_BLOCK } from "../units/block";
 import { App, Editor, FuzzySuggestModal } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { nmrBlock } from "./nmrview";
@@ -9,6 +10,7 @@ interface BlockItem { name: string; desc: string; make: (p: ChemEditPlugin) => s
 
 export const BLOCK_ITEMS: BlockItem[] = [
   { name: "Predicted NMR (¹H / ¹³C)", desc: "chem-nmr — spectrum, peak table and ACS text from a structure", make: (p) => new Promise((res) => p.openEditor(null, (r) => res(nmrBlock(r.smiles)), { title: "Structure for NMR prediction", saveLabel: "Predict" })) },
+  { name: "Units and uncertainty", desc: "chem-units — type quantities line by line; units convert and errors propagate", make: () => UNITS_BLOCK },
   { name: "Synthesis plan (mind map)", desc: "synthesis-plan — [[EXP-001]] -> [[EXP-002]], SMILES and labels", make: (p) => SYNTH_PLAN_EXAMPLE.replace("path: ELN", "path: " + p.settings.elnFolder) },
   { name: "Synthesis map (from experiments)", desc: "synthesis-map — automatic route map of the ELN", make: () => "```synthesis-map\nview: sequences\nheight: 520\n```\n" },
   { name: "Structure gallery of a folder", desc: "chem-gallery — every .mol/.sdf/.cdxml/… and smiles block in a folder", make: () => "```chem-gallery\npath: Chem\n```\n" },

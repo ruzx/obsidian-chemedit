@@ -413,8 +413,8 @@ export function addCompoundToLibrary(app: App, plugin: any, folder: string, onCo
             const chemData = ChemDataEngine.getPropertiesFromSmiles(smi);
             if (chemData) { mw = chemData.mw; formula = chemData.formula; }
             
-            const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smi)}/property/Title/JSON`);
-            if (res.status === 200) {
+            const res = plugin.settings.onlineLookup ? await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smi)}/property/Title/JSON`) : null;
+            if (res?.status === 200) {
                 const props = res.json.PropertyTable.Properties[0];
                 name = props.Title || name;
             }

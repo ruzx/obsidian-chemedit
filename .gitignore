@@ -136,3 +136,18 @@ dist
 .pnp.*
 main.css
 /txt
+
+# Your own chemistry never belongs in this public repository. To add an example on purpose: git add -f <file>
+private/
+*.cdx
+*.cdxml
+*.mol
+*.sdf
+*.mnova
+*.jdx
+*.dx
+*.nmr
+*.docx
+*.pptx
+*.xlsx
+*.zip

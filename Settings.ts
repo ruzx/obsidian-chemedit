@@ -50,6 +50,10 @@ export interface ChemEditSettings {
     contextLayout: any[];
 
     scriptsFolder: string;
+    /** draw .cdxml with ChemEdit's own renderer (keeps ChemDraw's look) instead of Ketcher */
+    chemdrawLook: boolean;
+    /** allow sending structures and names to PubChem, NCI and OPSIN to look things up */
+    onlineLookup: boolean;
 }
 
 export const DEFAULT_SETTINGS: ChemEditSettings = {
@@ -79,7 +83,9 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
     navigatorDefaultTab: "context",
     pathwayColors: "#4e79a7, #f28e2c, #e15759, #76b7b2, #59a14f, #edc949, #af7aa1, #ff9da7, #9c755f, #bab0ab",
     contextLayout: [],
-    scriptsFolder: "ChemEdit/Scripts"
+    scriptsFolder: "ChemEdit/Scripts",
+    chemdrawLook: false,
+    onlineLookup: true
 };
 
 export class ChemEditSettingTab extends PluginSettingTab {
@@ -121,6 +127,7 @@ export class ChemEditSettingTab extends PluginSettingTab {
         const genSec = this.createAccordion(containerEl, "General & file paths", "📂", true);
         
         new Setting(genSec).setName('Experiments folder').setDesc('Folder where new ELN experiments are saved and where the lab workspace looks for them.').addText(text => text.setPlaceholder('Experiments/').setValue(this.plugin.settings.elnDirectory).onChange(async (v) => { this.plugin.settings.elnDirectory = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Online lookup').setDesc('Lets ChemEdit send structures and names to PubChem, NCI and OPSIN when it needs a name, hazard symbols or a mass it cannot calculate itself. Turn it off for unpublished compounds. Buttons and menu items marked "Web" or "PubChem" still go online when you click them.').addToggle(t => t.setValue(this.plugin.settings.onlineLookup).onChange(async (v) => { this.plugin.settings.onlineLookup = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Default experiment prefix').setDesc('Prefix for new ELN files (e.g., EXP, JH, CHEM).').addText(text => text.setPlaceholder('EXP').setValue(this.plugin.settings.elnPrefix).onChange(async (v) => { this.plugin.settings.elnPrefix = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Analytical sections').setDesc('Comma-separated list of sections to auto-generate inside new experiments.').addText(text => text.setPlaceholder('TLC, LCMS, NMR').setValue(this.plugin.settings.elnSections).onChange(async (v) => { this.plugin.settings.elnSections = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Compound library file path').setDesc('Point to a .md file (e.g. Meta/Compounds.md) that contains markdown tables or lists of your common chemicals. Used for auto-filling.').addText(text => text.setPlaceholder('Meta/Compounds.md').setValue(this.plugin.settings.libraryFilePath).onChange(async (v) => { this.plugin.settings.libraryFilePath = v; await this.plugin.saveSettings(); }));
@@ -197,6 +204,8 @@ export class ChemEditSettingTab extends PluginSettingTab {
             .addDropdown(drop => drop.addOption('2', '2×').addOption('4', '4× (≈300 dpi)').addOption('6', '6×').addOption('8', '8×')
                 .setValue(String(this.plugin.settings.pngScale ?? 4))
                 .onChange(async (v) => { this.plugin.settings.pngScale = parseInt(v) || 4; await this.plugin.saveSettings(); }));
+
+        new Setting(renderSec).setName('Show .cdxml files as ChemDraw drew them').setDesc('Keeps the colours, arrows, captions and text sizes of ChemDraw files. Off: drawn by Ketcher, as in earlier versions. Reopen a note to see the change.').addToggle(toggle => toggle.setValue(this.plugin.settings.chemdrawLook).onChange(async (value) => { this.plugin.settings.chemdrawLook = value; await this.plugin.saveSettings(); }));
 
         new Setting(renderSec).setName('Force SmilesDrawer for all formats').setDesc('Converts non-SMILES formats (like .cdxml) to SMILES in the background and renders them uniformly with SmilesDrawer.').addToggle(toggle => toggle.setValue(this.plugin.settings.forceSmilesDrawerForAll).onChange(async (value) => { this.plugin.settings.forceSmilesDrawerForAll = value; await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); }));
         

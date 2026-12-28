@@ -42,7 +42,9 @@ export function upgradeEmbeds(plugin: ChemEditPlugin, el: HTMLElement, ctx: Mark
   for (const em of Array.from(el.querySelectorAll<HTMLElement>(".internal-embed[src]"))) {
     const src = em.getAttribute("src") ?? "";
     const link = splitEmbed(src);
-    if (!/\.(jdx|dx|jcamp|xlsx|xlsm|csv|tsv)$/i.test(link.file)) continue;
+    if (!/\.(jdx|dx|jcamp|xlsx|xlsm|csv|tsv|mnova|spc)$/i.test(link.file)) continue;
+    // ChemSpec shows these itself, with more tools
+    if (/\.(mnova|spc)$/i.test(link.file) && (plugin.app as unknown as { plugins?: { enabledPlugins?: Set<string> } }).plugins?.enabledPlugins?.has("chemspec")) continue;
     const f = plugin.app.metadataCache.getFirstLinkpathDest(link.file, ctx.sourcePath);
     if (!f) continue;
     const size = { ...parseEmbedSize(em.getAttribute("alt")), ...link };
