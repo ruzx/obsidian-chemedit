@@ -340,7 +340,7 @@ export class AnalyticalElnRenderer {
             html += `</div>`;
             
 
-            const contentDiv = document.createElement("div");
+            const contentDiv = createDiv();
             setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
@@ -362,7 +362,7 @@ export class AnalyticalElnRenderer {
                     
                     target.empty(); 
                     
-                    const input = document.createElement('input');
+                    const input = createEl('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;

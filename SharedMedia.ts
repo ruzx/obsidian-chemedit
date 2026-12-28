@@ -17,7 +17,7 @@ export async function saveMediaFile(app: App, arrayBuffer: ArrayBuffer, savePath
 }
 
 export function takeStandardPhoto(callback: (buffer: ArrayBuffer, ext: string) => void) {
-    const input = document.createElement('input');
+    const input = createEl('input');
     input.type = 'file'; 
     input.accept = 'image/*'; 
     input.capture = 'environment'; // Triggers native camera on mobile

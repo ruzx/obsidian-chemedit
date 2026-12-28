@@ -210,7 +210,7 @@ export class MatrixElnRenderer {
             });
 
 
-            const contentDiv = document.createElement("div");
+            const contentDiv = createDiv();
             setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
             wrapper.appendChild(actionBar);
@@ -227,7 +227,7 @@ export class MatrixElnRenderer {
                     
                     target.empty(); target.setCssStyles({ padding: "4px" }); 
                     
-                    const input = document.createElement('input');
+                    const input = createEl('input');
                     input.type = 'number'; input.step = "any";
                     input.value = currentValText;
                     (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "14px", fontWeight: "bold", color: "var(--text-normal)", textAlign: "right" });

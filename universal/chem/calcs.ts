@@ -20,7 +20,7 @@ export interface CalcDef {
 
 export const n = (v: unknown): number | null => {
   if (v === undefined || v === null || v === "" || v === false) return null;
-  const x = typeof v === "number" ? v : parseFloat(String(v).replace(",", "."));
+  const x = typeof v === "number" ? v : parseFloat(str(v).replace(",", "."));
   return isFinite(x) ? x : null;
 };
 const z = (v: unknown, def = 0) => n(v) ?? def;

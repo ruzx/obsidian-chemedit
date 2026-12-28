@@ -658,7 +658,7 @@ export function parseCdxmlTree(root: XNode, sourceText?: string): ChemDoc {
   const inTable = (x: XNode) => { for (let q = parentOf.get(x); q; q = parentOf.get(q)) if (q.tag === "table") return true; return false; };
   const pages: XNode[] = [];
   walk(CD, (x) => { if (x.tag === "page" && !inTable(x)) pages.push(x); });
-  const src = sourceText?.replace(/^﻿/, "");
+  const src = sourceText?.replace(/^\uFEFF/, "");
   const open = src ? /<page\b[^>]*>/.exec(src) : null;
   const origXml = new Map<XNode, string>();
   if (pages.length === 1) for (const c of pages[0].children) origXml.set(c, xmlOf(c));
@@ -706,7 +706,7 @@ export function parseCdxmlTree(root: XNode, sourceText?: string): ChemDoc {
 export function wmfBitmap(hex: string): string | null {
   const n = hex.length >> 1;
   const d = new Uint8Array(n);
-  for (let i = 0; i < n; i++) d[i] = parseInt(hex.substr(i * 2, 2), 16);
+  for (let i = 0; i < n; i++) d[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   const u16 = (o: number) => d[o] | (d[o + 1] << 8);
   const u32 = (o: number) => (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0;
   let off = u16(2) * 2, best: Uint8Array | null = null;
@@ -733,7 +733,7 @@ export function wmfBitmap(hex: string): string | null {
   bmp.set(best, 14);
   let bin = "";
   for (let i = 0; i < bmp.length; i += 0x8000) bin += String.fromCharCode(...bmp.subarray(i, i + 0x8000));
-  const g = globalThis as unknown as { btoa?: (s: string) => string; Buffer?: { from(b: Uint8Array): { toString(e: string): string } } };
+  const g = window as unknown as { btoa?: (s: string) => string; Buffer?: { from(b: Uint8Array): { toString(e: string): string } } };
   const b64 = g.btoa ? g.btoa(bin) : g.Buffer ? g.Buffer.from(bmp).toString("base64") : "";
   if (!b64) return null;
   return "data:image/bmp;base64," + b64;

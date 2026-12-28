@@ -1,4 +1,6 @@
 // SharedEln.ts
+import { isLocked } from './universal/chem/elnlock';
+import { lockedNotice } from './universal/plugin/elnguard';
 import { App, Modal, Notice, requestUrl, MarkdownView, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
@@ -236,9 +238,10 @@ class ElnCalculator {
         if (!data.reactants) data.reactants = [];
         if (!data.products) data.products = [];
 
-        let limitingR = data.reactants.find((r: any) => r.is_limiting);
-        if (!limitingR && data.reactants.length > 0) {
-            limitingR = data.reactants.find((r: any) => r.eq === 1) || data.reactants[0];
+        const stoich = data.reactants.filter((r: any) => r.role !== 'solvent');
+        let limitingR = stoich.find((r: any) => r.is_limiting);
+        if (!limitingR && stoich.length > 0) {
+            limitingR = stoich.find((r: any) => r.eq === 1) || stoich[0];
             limitingR.is_limiting = true;
         }
 
@@ -260,6 +263,7 @@ class ElnCalculator {
         }
 
         data.reactants.forEach((r: any) => {
+            if (r.role === 'solvent') return; // a volume only, no equivalents
             r.eq = r.eq !== undefined ? r.eq : 1;
             r.mmol = refMmol * r.eq;
             
@@ -362,6 +366,7 @@ export class SharedElnRenderer {
 
                 if (target && target.classList.contains('eln-editable') && !target.querySelector('input')) {
                     e.stopPropagation();
+                    if (isLocked(data)) { lockedNotice(); return; }
                     const type = target.getAttribute('data-type');
                     const idx = parseInt(target.getAttribute('data-idx') || '0', 10);
                     const key = target.getAttribute('data-key');
@@ -374,7 +379,7 @@ export class SharedElnRenderer {
                     target.empty();
                     target.setCssStyles({ padding: "4px" }); 
                     
-                    const input = document.createElement('input');
+                    const input = createEl('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
@@ -537,6 +542,7 @@ export class SharedElnRenderer {
                 const menu = new Menu();
                 const updateYamlState = (mutate: (y: any) => void) => {
                     if (!view) return;
+                    if (isLocked(data)) { lockedNotice(); return; }
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     if (!info) return;
@@ -637,6 +643,7 @@ export class SharedElnRenderer {
 
             createBtn("📝 Edit", "Edit Metadata & Conditions", () => {
                 if (!view) return;
+                if (isLocked(data)) { lockedNotice(); return; }
                 let info = ctx.getSectionInfo(el);
                 if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                 if (info) {
@@ -800,7 +807,7 @@ export class SharedElnRenderer {
             html += `</table></div>`;
             
 
-            const contentDiv = document.createElement("div");
+            const contentDiv = createDiv();
             setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
@@ -914,7 +921,7 @@ export class SharedElnRenderer {
                     });
                     optHtml += `</table></div>`;
                     
-                    const optDiv = document.createElement("div");
+                    const optDiv = createDiv();
                     setHtml(optDiv, optHtml);
                     wrapper.appendChild(optDiv);
                 }
@@ -1247,7 +1254,7 @@ export class CloneExperimentModal extends Modal {
             }
 
             const cloneData = JSON.parse(JSON.stringify(this.sourceData));
-            cloneData.code = code; cloneData.status = "Planned";
+            cloneData.code = code; cloneData.status = "Planned"; delete cloneData.locked; delete cloneData.changes;
             if (cloneData.products) { cloneData.products.forEach((p: any) => { delete p.mass_isolated; delete p.yield; delete p.mmol_isolated; }); }
             
             const newYaml = stringifyYaml(cloneData);

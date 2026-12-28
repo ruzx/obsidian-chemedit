@@ -102,7 +102,7 @@ export class ChemNavigatorView extends ItemView {
         
         // Initialize Context Widget DOMs
         this.contextLayout.forEach(w => {
-            const card = document.createElement("div");
+            const card = createDiv();
             (card).setCssStyles({ display: "flex", flexDirection: "column", background: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "12px", boxShadow: "0 1px 3px rgba(0,0,0,0.02)" });
             const cardHeader = card.createDiv({ attr: { style: "font-weight: 700; color: var(--text-normal); font-size: 13px; margin-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 6px;" }});
             setHtml(cardHeader, w.title);

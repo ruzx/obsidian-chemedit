@@ -51,9 +51,9 @@ function autoFormula(text: string, style: Omit<Run, "t">, out: Run[], mode: Form
     const isChg = !!chg && core !== part.slice(lead.length, part.length - trail.length);
     if (mode === "on" && core && /[A-Za-z)]\d/.test(core) && !/^\d/.test(core)) {
       push(out, { ...style, t: lead });
-      for (const m of core.matchAll(/(·\d+)|(?<=[A-Za-z)\]])(\d+)|([^\d·]+|·|\d+)/g)) {
+      for (const m of core.matchAll(/(·\d+)|(\d+)|([^\d·]+|·)/g)) {
         if (m[1]) push(out, { ...style, t: m[1] });
-        else if (m[2]) push(out, { ...style, t: m[2], sub: true });
+        else if (m[2]) push(out, /[A-Za-z)\]]/.test(core[m.index - 1] ?? "") ? { ...style, t: m[2], sub: true } : { ...style, t: m[2] });
         else push(out, { ...style, t: m[3] });
       }
       if (isChg) push(out, { ...style, t: chg!.replace("-", "−"), sup: true });

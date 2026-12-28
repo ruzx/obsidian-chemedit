@@ -1,5 +1,5 @@
 // main.ts
-import { Plugin, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce } from 'obsidian';
+import { Plugin, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
 import { initExcalidrawBridge } from './ExcalidrawBridge';
 import { initCanvasBridge } from './CanvasBridge';
 
@@ -23,10 +23,20 @@ import { createUniHost, migrateOldDashboardSettings } from './universal/host';
 import { openFeedback, captureErrors } from './universal/plugin/feedback';
 import { AttachBlock, AnnotateModal, upgradeEmbeds, fileInbox, PhotoToExperimentModal } from './universal/plugin/attachments';
 import { SiProjectModal } from './universal/plugin/sinote';
+import { LabPhotoModal } from './universal/plugin/photocode';
+import { pasteStructure as pasteChem, registerChemPaste } from './universal/plugin/chempaste';
+import type { ChemPaste } from './universal/plugin/clipboard';
+import { fileStamp } from './universal/plugin/dates';
 import { PhotoModal as UniPhotoModal, elnCtxForFile as uniElnCtx } from './universal/plugin/labbook';
 import { setJournalStyle } from './universal/chem/journals';
 import type UniPlugin from './universal/plugin/main';
 
+import { ElnRenderer, readEln, hasExperiment, toggleLock, redrawNotes } from './universal/plugin/eln';
+import { RecordModal, checkRecords } from './universal/plugin/record';
+import { isLocked } from './universal/chem/elnlock';
+import { STOCK_VIEW, StockFileView, stockMenu } from './universal/plugin/stockview';
+import { elnGuard } from './universal/plugin/elnguard';
+import { invalidateSharedSynthesis } from './universal/plugin/synthmap';
 import { SharedElnRenderer, createNewElnExperiment, CreateExperimentModal, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
 import { PolymerElnRenderer } from './PolymerEln';
 import { BioElnRenderer } from './BioEln';
@@ -132,7 +142,7 @@ export default class ChemEditPlugin extends Plugin {
             setHtml(wrapper, `<span class="color-text-muted">Updating...</span>`);
             if ((newFormat || format) === 'svg') {
                 wrapper.empty(); 
-                const svgContainer = document.createElement("div"); 
+                const svgContainer = createDiv(); 
                 setSvg(svgContainer, namespaceSvgIds(newData)); 
                 const svgNode = svgContainer.querySelector('svg'); 
                 if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } 
@@ -154,6 +164,8 @@ export default class ChemEditPlugin extends Plugin {
         if (this.settings.enableEln) {
             this.registerView(LAB_VIEW, (leaf) => new LabView(leaf, this.uni));
             this.registerView(PLAN_VIEW, (leaf) => new PlanView(leaf, this.uni));
+            this.registerView(STOCK_VIEW, (leaf) => new StockFileView(leaf, this.uni));
+            try { this.registerExtensions(['dwar'], STOCK_VIEW); } catch { /* another plugin already opens .dwar files */ }
             // Old dashboard views: kept registered so saved workspaces still open; each turns into the matching Lab page.
             for (const [type, page] of Object.entries(LEGACY_DASHBOARD_PAGES)) this.registerView(type, (leaf) => new LegacyDashboardView(leaf, this, page));
 
@@ -161,12 +173,22 @@ export default class ChemEditPlugin extends Plugin {
             this.registerMarkdownCodeBlockProcessor("chem-attach", (src, el, ctx) => { ctx.addChild(new AttachBlock(this.uni, el, src, ctx)); });
             this.registerMarkdownPostProcessor((el, ctx) => upgradeEmbeds(this.uni, el, ctx));
             this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+                stockMenu(this.uni, menu, file);
                 if (file instanceof TFile && /^(png|jpe?g|webp|gif|bmp)$/i.test(file.extension)) menu.addItem((i) => i.setTitle('Annotate a copy (arrows, circles, labels)').setIcon('pencil').onClick(() => new AnnotateModal(this.app, file, this.app.workspace.getActiveFile()?.path).open()));
             }));
             const calc = new CalcRenderer(this.uni);
             this.registerMarkdownCodeBlockProcessor("chem-calc", (src, el, ctx) => calc.render("chem-calc", src, el, ctx));
             this.registerMarkdownCodeBlockProcessor("chem-units", (src, el) => renderUnits(el, src));
-            this.registerMarkdownCodeBlockProcessor("eln", async (source, el, ctx) => { const r = new SharedElnRenderer(this); await r.renderElnBlock(source, el, ctx); });
+            // The same experiment table as ChemEdit Universal; the 1.x table stays available in the settings.
+            const elnTable = new ElnRenderer(this.uni);
+            this.registerMarkdownCodeBlockProcessor("eln", async (source, el, ctx) => {
+                if (this.settings.elnTable !== 'classic') { elnTable.render(source, el, ctx); return; }
+                await new SharedElnRenderer(this).renderElnBlock(source, el, ctx);
+            });
+            this.registerEditorExtension(elnGuard());
+            this.registerEvent(this.app.metadataCache.on('changed', () => invalidateSharedSynthesis()));
+            this.registerEvent(this.app.vault.on('delete', () => invalidateSharedSynthesis()));
+            this.registerEvent(this.app.vault.on('rename', () => invalidateSharedSynthesis()));
             this.registerMarkdownCodeBlockProcessor("polymer-eln", async (source, el, ctx) => { const r = new PolymerElnRenderer(this); await r.renderPolymerBlock(source, el, ctx); });
             this.registerMarkdownCodeBlockProcessor("bio-eln", async (source, el, ctx) => { const r = new BioElnRenderer(this); await r.renderBioBlock(source, el, ctx); });
             this.registerMarkdownCodeBlockProcessor("analytical-eln", async (source, el, ctx) => { const r = new AnalyticalElnRenderer(this); await r.renderAnalyticalBlock(source, el, ctx); });
@@ -532,6 +554,19 @@ ${masterFragments}
                 this.addCommand({ id: `open-lab-${id}`, name: `Open ${nm}`, callback: () => { void this.openLab(id); } });
             this.addCommand({ id: 'open-lab-board', name: 'Open status board', callback: () => { void this.openLab('board'); } });
             this.addCommand({ id: 'eln-photo-to-experiment', name: 'Photo to experiment… (pick the experiment, then take the photo)', callback: () => new PhotoToExperimentModal(this.uni, (f) => { void uniElnCtx(this.uni, f).then((c) => new UniPhotoModal(c).open()); }).open() });
+            this.addCommand({ id: 'lab-photo', name: 'Lab photo (goes to the experiment whose code is in the picture)', icon: 'camera', callback: () => new LabPhotoModal(this.uni, 'photo').open() });
+            this.addCommand({ id: 'lab-photo-tlc', name: 'TLC photo (goes to the experiment whose code is in the picture)', icon: 'scan-line', callback: () => new LabPhotoModal(this.uni, 'tlc').open() });
+            this.addCommand({ id: 'search-inventory-structure', name: 'Search the inventory by structure (draw a substructure)', icon: 'search', callback: () => { void this.openLab('inventory', 'structure'); } });
+            const withExperiment = (run: (f: TFile, locked: boolean) => void) => (checking: boolean) => {
+                const f = this.app.workspace.getActiveFile();
+                if (!f || f.extension !== 'md' || !hasExperiment(this.app, f)) return false;
+                if (!checking) void readEln(this.app, f).then((d) => { if (d) run(f, isLocked(d)); else new Notice('This note has no experiment table'); });
+                return true;
+            };
+            this.addCommand({ id: 'eln-final-record', name: 'Make the final record (PDF) of this experiment', icon: 'file-check', checkCallback: withExperiment((f) => new RecordModal(this.uni, f).open()) });
+            this.addCommand({ id: 'eln-check-record', name: 'Check the final records of this experiment against their checksums', icon: 'shield-check', checkCallback: withExperiment((f) => { void checkRecords(this.uni, f).then((t) => { new Notice(t, 12000); }); }) });
+            this.addCommand({ id: 'eln-lock', name: 'Lock or unlock this experiment', icon: 'lock', checkCallback: withExperiment((f, locked) => { toggleLock(this.app, f, locked); }) });
+            this.addCommand({ id: 'eln-simple', name: 'Switch the simple ELN view on or off', icon: 'minimize-2', callback: async () => { const u = this.uni.settings; u.elnSimple = !u.elnSimple; await this.saveSettings(); redrawNotes(this.app); new Notice(`Simple ELN view ${u.elnSimple ? 'on' : 'off'}`); } });
             this.addCommand({ id: 'eln-supporting-info', name: "Supporting Information draft from a project's experiments", callback: () => { void new SiProjectModal(this.uni).load(); } });
             this.addCommand({ id: 'eln-file-inbox', name: 'File the ELN inbox now (files named with an experiment code)', callback: () => { void fileInbox(this.uni, false); } });
             // inbox: file new arrivals by the experiment code in their name
@@ -542,6 +577,15 @@ ${masterFragments}
             });
             this.addCommand({ id: 'insert-block', name: 'Insert lab block (gallery, inventory, plan, NMR…)', editorCallback: (editor: Editor) => new BlockPicker(this.app, this.uni, editor).open() });
         }
+
+        // Ctrl+V of a ChemDraw drawing into a note
+        const pastedSvg = async (doc: Parameters<typeof this.uni.svgFor>[0]) => {
+            const dir = normalizePath(this.settings.mediaSavePath || '/');
+            if (dir !== '/' && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir).catch(() => {});
+            return this.app.vault.create(normalizePath(`${dir === '/' ? '' : dir + '/'}Structure_${fileStamp()}.svg`), this.uni.svgFor(doc, { forFile: true }));
+        };
+        registerChemPaste(this, () => this.uni.settings.chemPaste as ChemPaste, pastedSvg);
+        this.addCommand({ id: 'paste-structure', name: 'Paste structure from clipboard (ChemDraw, Molfile, SMILES)', editorCallback: (editor: Editor) => { void pasteChem(editor, pastedSvg); } });
 
         if (this.settings.enableNavigator) {
             this.addCommand({ id: 'open-chem-navigator', name: 'Open Chem Navigator', callback: () => this.activateDashboard(CHEM_NAVIGATOR_VIEW_TYPE) });
@@ -720,7 +764,7 @@ ${masterFragments}
             if (!this.cameraRibbonEl) {
                 this.cameraRibbonEl = this.addRibbonIcon('camera', 'Take lab photo', () => {
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-                    if (!view) { new Notice("Place cursor in a Markdown file first."); return; }
+                    if (!view) { new LabPhotoModal(this.uni, 'photo').open(); return; }
                     takeStandardPhoto(async (buffer, ext) => {
                         const link = await saveMediaFile(this.app, buffer, this.settings.mediaSavePath, `Photo_${moment().format("YYYYMMDD_HHmmss")}.${ext}`);
                         view.editor.replaceSelection(`\n![[${link}]]\n`);
@@ -731,7 +775,7 @@ ${masterFragments}
             if (!this.tlcRibbonEl) {
                 this.tlcRibbonEl = this.addRibbonIcon('image-file', 'Add TLC plate', () => {
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-                    if (!view) { new Notice("Place cursor in a Markdown file first."); return; }
+                    if (!view) { new LabPhotoModal(this.uni, 'tlc').open(); return; }
                     new TlcModal(this.app, async (pngData, rfData) => {
                         const link = await saveMediaFile(this.app, pngData, this.settings.mediaSavePath, `TLC_${moment().format("YYYYMMDD_HHmmss")}.png`);
                         let md = `\n![[${link}]]\n\n| Spot | $R_f$ |\n|---|---|\n`;

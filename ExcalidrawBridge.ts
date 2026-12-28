@@ -24,7 +24,7 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
 
     let toolsContainer = container.querySelector('.chemedit-excalidraw-tools') as HTMLElement;
     if (!toolsContainer) {
-        toolsContainer = document.createElement('div');
+        toolsContainer = createDiv();
         toolsContainer.className = 'chemedit-excalidraw-tools';
         
         (toolsContainer).setCssStyles({
@@ -44,7 +44,7 @@ function injectExcalidrawUI(plugin: ChemEditPlugin) {
         excalidrawUI.appendChild(toolsContainer);
 
         const createBtn = (iconName: string, title: string, isMain: boolean, onClick: () => void) => {
-            const btn = document.createElement('button');
+            const btn = createEl('button');
             btn.title = title;
             setIcon(btn, iconName);
             

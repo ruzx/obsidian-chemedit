@@ -1,4 +1,7 @@
 // Settings.ts
+import { redrawNotes } from './universal/plugin/eln';
+import { STAMP_SERVICES } from './universal/chem/timestamp';
+import { CHEM_PASTE } from './universal/plugin/clipboard';
 import { App, Modal, PluginSettingTab, Setting, Notice } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { setHtml } from './utils';
@@ -19,6 +22,10 @@ export interface ChemEditSettings {
     charMetrics: string;
     photoMaxPx: number;
     elnTemplate: 'classic' | 'electro' | 'legacy';
+    /** experiment table: the one shared with ChemEdit Universal, or the 1.x table */
+    elnTable: 'shared' | 'classic';
+    /** setting an experiment to Completed locks it */
+    elnLockCompleted: boolean;
     plan: { skin: string; edges: string; density: string; formula: string; layout: string };
     lastSystem?: { phase: string; a: string; b: string; ratio: string; additive: string };
     elnDirMigrated?: boolean;
@@ -60,7 +67,7 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
     enableEln: true, enableNavigator: true, enablePathways: true, enableContextMenu: true, 
     enableScripting: false, enableExcalidrawBridge: true, enableCanvasBridge: true,
     
-    userName: "", labFolders: {}, charMetrics: "hnmr, cnmr, hrms, ir, mp", photoMaxPx: 1600, elnTemplate: "classic",
+    userName: "", labFolders: {}, charMetrics: "hnmr, cnmr, hrms, ir, mp", photoMaxPx: 1600, elnTemplate: "classic", elnTable: "shared", elnLockCompleted: true,
     plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 
     width: 300, height: 300, inlineWidth: 150, inlineHeight: 150, 
@@ -154,11 +161,30 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(labSec).setName('New experiment template').setDesc('MBook lab-book layout (General Remarks → Conclusion), its electrochemistry variant, or the 1.x layout.')
             .addDropdown(d => d.addOptions({ classic: 'Lab book (MBook)', electro: 'Lab book — electrochemistry', legacy: 'Simple (1.x)' }).setValue(st.elnTemplate).onChange(async (v) => { st.elnTemplate = v === 'electro' || v === 'legacy' ? v : 'classic'; await this.plugin.saveSettings(); }));
 
+        new Setting(labSec).setName('Experiment table').setDesc('The new table suggests reagents while you type and locks finished experiments. Both use the same notes. Reopen a note to see the change.')
+            .addDropdown(d => d.addOptions({ shared: 'New (as in ChemEdit Universal)', classic: '1.x table' }).setValue(st.elnTable).onChange(async (v) => { st.elnTable = v === 'classic' ? 'classic' : 'shared'; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Lock completed experiments').setDesc('Setting an experiment to Completed locks its table and text. Analytical data and the conclusion stay open, and Unlock asks for a reason. This prevents mistakes; it is not a certified record.')
+            .addToggle(t => t.setValue(st.elnLockCompleted).onChange(async (v) => { st.elnLockCompleted = v; await this.plugin.saveSettings(); }));
+
         const ust = st as unknown as Record<string, unknown>;
+        new Setting(labSec).setName('Simple ELN').setDesc('For less on the screen: scheme, table, products and the everyday buttons (Step, Photo, TLC, Attach). New experiments start with a short note. “More” in an experiment shows the rest; nothing is deleted. For the new experiment table.')
+            .addToggle(t => t.setValue(ust.elnSimple === true).onChange(async (v) => { ust.elnSimple = v; await this.plugin.saveSettings(); redrawNotes(this.app); }));
+        new Setting(labSec).setName('Final record (PDF)').setDesc('A button on completed experiments: one PDF with everything readable, the original note and files inside, and its checksum in the note.')
+            .addToggle(t => t.setValue(ust.elnRecord !== false).onChange(async (v) => { ust.elnRecord = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Trusted time stamp for final records').setDesc('Shows that the record existed at that time (RFC 3161). Only the checksum is sent, never your data. For “Another service…” put its address in the box. In the EU, only the stamp of a qualified (eIDAS) service is presumed correct by law.')
+            .addDropdown(d => d.addOptions(STAMP_SERVICES).setValue(String(ust.recordStamp ?? '')).onChange(async (v) => { ust.recordStamp = v; await this.plugin.saveSettings(); }))
+            .addText(t => t.setPlaceholder('https://…').setValue(String(ust.recordStampUrl ?? '')).onChange(async (v) => { ust.recordStampUrl = v.trim(); await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Use list files as inventory').setDesc('A .csv, .xlsx or .dwar file in the inventory or compounds folder is shown there as one searchable list (text, structure, formula, mass) and offered while you type a reagent. The file is only read. Off: such files are ignored.')
+            .addToggle(t => t.setValue(ust.stockLists !== false).onChange(async (v) => { ust.stockLists = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Experiments as folder notes').setDesc('New experiments become ELN/EXP-001/EXP-001.md; their photos and files go into that folder.').addToggle(t => t.setValue(!!ust.elnFolderNotes).onChange(async (v) => { ust.elnFolderNotes = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Inbox folder').setDesc('Drop photos, spectra (JCAMP-DX), Excel files here: a file whose name holds an experiment code is moved into that experiment.').addText(t => t.setPlaceholder('ELN/Inbox').setValue(String(ust.elnInboxFolder ?? 'ELN/Inbox')).onChange(async (v) => { ust.elnInboxFolder = v.replace(/^\/|\/$/g, ''); await this.plugin.saveSettings(); }))
             .addButton(b => b.setButtonText('File now').onClick(() => { void (this.plugin.app as unknown as { commands: { executeCommandById(id: string): boolean } }).commands.executeCommandById(this.plugin.manifest.id + ':eln-file-inbox'); }));
         new Setting(labSec).setName('File the inbox automatically').setDesc('As soon as a file appears in the inbox folder.').addToggle(t => t.setValue(ust.elnInboxAuto !== false).onChange(async (v) => { ust.elnInboxAuto = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Read the experiment code from photos').setDesc('“Lab photo” looks for a code such as EXP253 on a piece of paper in the picture and fills it in. It works offline; no picture leaves the device. Off: you type or pick the experiment.').addToggle(t => t.setValue(ust.elnPhotoOcr !== false).onChange(async (v) => { ust.elnPhotoOcr = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Show the files of the experiment’s folder').setDesc('Under the table: photos, TLC plates, spectra and other files that lie in the folder, with a button for those that are not in the note yet.').addToggle(t => t.setValue(ust.elnShowFiles !== false).onChange(async (v) => { ust.elnShowFiles = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Show the procedure under the table').setDesc('An experimental paragraph whose names and amounts follow the table. Off: it is only hidden, text you wrote stays in the note.').addToggle(t => t.setValue(ust.elnProcedure !== false).onChange(async (v) => { ust.elnProcedure = v; await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Paste from ChemDraw').setDesc('What Ctrl+V does in a note when a ChemDraw drawing is on the clipboard (desktop app). Choose “Do nothing special” to get the picture as before.')
+            .addDropdown(d => d.addOptions(CHEM_PASTE).setValue(String(ust.chemPaste ?? 'auto')).onChange(async (v) => { ust.chemPaste = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Report a problem or suggestion').setDesc('Prepare a GitHub issue (or copy the text) with optional system info.').addButton(b => b.setButtonText('Report…').onClick(() => openFeedback(this.plugin.uni)));
 
         const planSec = this.createAccordion(containerEl, "Synthesis plans", "🗺️");

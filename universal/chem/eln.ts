@@ -20,6 +20,12 @@ export interface ElnData {
   code?: string; title?: string; project?: string; status?: string; date?: string;
   solvent?: string; temperature?: string; duration?: string; atmosphere?: string; conditions?: string;
   scale_mmol?: number;
+  /** unit the masses are shown in (they are always stored in mg) */
+  mass_unit?: string;
+  /** a finished experiment that must not change, and the log of locking and unlocking */
+  locked?: boolean | string; changes?: unknown;
+  /** experimental procedure that follows the table, see procedure.ts */
+  procedure?: string;
   reactants?: ElnCompound[]; products?: ElnCompound[];
   [k: string]: unknown;
 }
@@ -112,9 +118,18 @@ export function calculateEln(d: ElnData): ElnCalc {
   return { rows, products: prods, refMmol: ref, concentration, atomEconomy, warnings };
 }
 
+/** E-factor and process mass intensity from the reagents alone (no solvents, no work-up). null until every mass is known. */
+export function greenMetrics(calc: ElnCalc): { eFactor: number; pmi: number } | null {
+  const inp = calc.rows.filter((r) => r.role !== "solvent"), out = calc.products[0]?.isoMass;
+  if (!out || !inp.length || inp.some((r) => r.mass === null)) return null;
+  const pmi = inp.reduce((s, r) => s + r.mass!, 0) / out;
+  return { eFactor: pmi - 1, pmi };
+}
+
 /** Format mass in mg with sensible units. */
 export function fmtMass(mg: number | null): string {
   if (mg === null || !isFinite(mg)) return "–";
+  if (mg >= 1e6) return (mg / 1e6).toFixed(mg >= 1e7 ? 1 : 2) + " kg";
   if (mg >= 1000) return (mg / 1000).toFixed(mg >= 10000 ? 1 : 2) + " g";
   if (mg >= 10) return mg.toFixed(1) + " mg";
   if (mg >= 0.1) return mg.toFixed(2) + " mg";
@@ -123,13 +138,13 @@ export function fmtMass(mg: number | null): string {
 export function fmtVol(ml: number | null): string {
   if (ml === null || !isFinite(ml)) return "–";
   if (ml >= 1000) return (ml / 1000).toFixed(2) + " L";
-  if (ml >= 1) return ml.toFixed(2) + " mL";
+  if (ml >= 0.9995) return ml.toFixed(2) + " mL";
   return (ml * 1000).toFixed(ml * 1000 >= 10 ? 0 : 1) + " µL";
 }
 export function fmtMmol(mmol: number | null): string {
   if (mmol === null || !isFinite(mmol)) return "–";
   if (mmol >= 1000) return (mmol / 1000).toFixed(2) + " mol";
-  if (mmol >= 1) return mmol.toFixed(2) + " mmol";
+  if (mmol >= 0.9995) return mmol.toFixed(2) + " mmol";
   return (mmol * 1000).toFixed(mmol * 1000 >= 10 ? 0 : 1) + " µmol";
 }
 export function fmtEq(r: CalcRow): string {

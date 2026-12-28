@@ -33,6 +33,19 @@ function electronClipboard(): ElectronClipboard | null {
 
 const ab = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
+export type ChemPaste = "auto" | "cdxml" | "smiles" | "mol" | "svg" | "ask" | "off";
+export const CHEM_PASTE: Record<ChemPaste, string> = {
+  auto: "Automatic (molecule: SMILES, scheme: CDXML)", cdxml: "CDXML (keeps the drawing)", smiles: "SMILES", mol: "Molfile", svg: "SVG picture file", ask: "Ask every time", off: "Do nothing special (picture)",
+};
+
+/** Is a ChemDraw drawing on the clipboard? Answers at once, as a paste event cannot wait. */
+export function hasChemDraw(): boolean {
+  const ec = electronClipboard();
+  if (!ec) return false;
+  const size = (f: string) => { try { return ec.readBuffer(f).length; } catch { return 0; } };
+  return ["ChemDraw Interchange Format", "MDLCT", ...(safe(() => ec.availableFormats()) ?? []).filter((f) => /cdx|chemdraw|mdlct/i.test(f) && !/image|pdf|png|tiff/i.test(f))].some((f) => size(f) > 0);
+}
+
 /** Try to read text as chemistry; null if it is ordinary text. */
 export function chemFromText(t: string): ChemDoc | null {
   const s = t.trim();

@@ -14,7 +14,7 @@ export const isOfficeFile = (name: string) => OFFICE_EXT.includes((name.split('.
 
 /** Draw with ChemEdit's own renderer, which keeps ChemDraw's arrows, colours, captions and text styles. */
 export function drawOwn(plugin: ChemEditPlugin, doc: ChemDoc, maxHeight?: number): HTMLElement {
-    const box = document.createElement('div');
+    const box = createDiv();
     box.className = 'chemedit-own-drawing';
     setSvg(box, namespaceSvgIds(plugin.uni.svgFor(doc, maxHeight ? { maxHeight } : {})));
     return box;

@@ -85,24 +85,33 @@ export function fragmentProperties(src: ChemDoc): MolProps[] {
 
 // ------------------------------------------------------------ substructure
 
-/** True if `query` is a substructure of `target` (elements, bond orders, aromaticity). */
-export function substructureMatch(target: ChemDoc, query: ChemDoc): boolean {
-  const T = expandAbbreviations(target), Q = expandAbbreviations(query);
-  if (!Q.atoms.length) return false;
-  if (Q.atoms.length > T.atoms.length) return false;
-  const tg = buildGraph(T), qg = buildGraph(Q);
-  const ta = perceiveAromaticity(T, tg, findRings(T, tg));
-  const qa = perceiveAromaticity(Q, qg, findRings(Q, qg));
-  const bondKind = (arom: Set<number>, id: number, order: number) => (arom.has(id) ? 4 : order);
-  const qAtoms = Q.atoms.map((a) => a.id);
-  // order query atoms by BFS for connectivity-driven search
-  const orderQ: number[] = [];
-  const seen = new Set<number>();
-  for (const s of qAtoms) {
+/** A molecule made ready for searching: many queries can then be run on it quickly. */
+export interface SearchMol { doc: ChemDoc; g: Graph; arom: Set<number>; count: Map<string, number>; order: number[] }
+
+export function prepareSearch(src: ChemDoc): SearchMol {
+  const doc = expandAbbreviations(src), g = buildGraph(doc);
+  const count = new Map<string, number>();
+  for (const a of doc.atoms) count.set(a.el, (count.get(a.el) ?? 0) + 1);
+  // order the atoms by BFS for connectivity-driven search; a rare element first leaves fewer places to try
+  const order: number[] = [], seen = new Set<number>();
+  const starts = [...doc.atoms].sort((a, b) => rare(b.el) - rare(a.el));
+  for (const { id: s } of starts) {
     if (seen.has(s)) continue;
     const qq = [s]; seen.add(s);
-    for (let i = 0; i < qq.length; i++) { orderQ.push(qq[i]); for (const { nb } of qg.adj.get(qq[i])!) if (!seen.has(nb)) { seen.add(nb); qq.push(nb); } }
+    for (let i = 0; i < qq.length; i++) { order.push(qq[i]); for (const { nb } of g.adj.get(qq[i])!) if (!seen.has(nb)) { seen.add(nb); qq.push(nb); } }
   }
+  return { doc, g, arom: perceiveAromaticity(doc, g, findRings(doc, g)).aromBonds, count, order };
+}
+const rare = (el: string) => (el === "*" ? 0 : el === "C" ? 1 : el === "O" || el === "N" ? 2 : 3);
+
+/** True if `query` is a substructure of `target` (elements, bond orders, aromaticity). */
+export function substructureMatch(target: ChemDoc, query: ChemDoc): boolean { return matchPrepared(prepareSearch(target), prepareSearch(query)); }
+
+export function matchPrepared(T: SearchMol, Q: SearchMol): boolean {
+  if (!Q.doc.atoms.length || Q.doc.atoms.length > T.doc.atoms.length) return false;
+  for (const [el, n] of Q.count) if (el !== "*" && (T.count.get(el) ?? 0) < n) return false;
+  const tg = T.g, qg = Q.g, orderQ = Q.order;
+  const bondKind = (arom: Set<number>, id: number, order: number) => (arom.has(id) ? 4 : order);
   const map = new Map<number, number>();
   const used = new Set<number>();
   const atomOk = (q: number, t: number) => {
@@ -119,7 +128,7 @@ export function substructureMatch(target: ChemDoc, query: ChemDoc): boolean {
     const q = orderQ[k];
     // candidate targets: neighbours of an already-mapped query neighbour
     const mappedNb = qg.adj.get(q)!.find(({ nb }) => map.has(nb));
-    const cands = mappedNb ? tg.adj.get(map.get(mappedNb.nb)!)!.map((x) => x.nb) : T.atoms.map((a) => a.id);
+    const cands = mappedNb ? tg.adj.get(map.get(mappedNb.nb)!)!.map((x) => x.nb) : T.doc.atoms.map((a) => a.id);
     for (const t of cands) {
       if (used.has(t) || !atomOk(q, t)) continue;
       let ok = true;
@@ -127,7 +136,7 @@ export function substructureMatch(target: ChemDoc, query: ChemDoc): boolean {
         if (!map.has(nb)) continue;
         const tb = tg.adj.get(t)!.find((x) => x.nb === map.get(nb));
         if (!tb) { ok = false; break; }
-        const qk = bondKind(qa.aromBonds, bond.id, bond.order), tk = bondKind(ta.aromBonds, tb.bond.id, tb.bond.order);
+        const qk = bondKind(Q.arom, bond.id, bond.order), tk = bondKind(T.arom, tb.bond.id, tb.bond.order);
         if (qk !== tk) { ok = false; break; }
       }
       if (!ok) continue;

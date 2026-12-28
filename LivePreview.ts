@@ -22,7 +22,7 @@ class ChemInlineWidget extends WidgetType {
     }
 
     toDOM() {
-        const wrapper = document.createElement("span"); 
+        const wrapper = createSpan(); 
         wrapper.className = "chem-inline-widget"; 
         wrapper.setCssStyles({ display: "inline-block", verticalAlign: "middle", cursor: "pointer", margin: "0 4px" }); 
         wrapper.setText(`⏳`);
@@ -55,7 +55,7 @@ class ChemInlineWidget extends WidgetType {
                                     const extracted = extractDataFromSvg(fileData); 
                                     if (extracted) { 
                                         wrapper.empty(); 
-                                        const svgContainer = document.createElement("span"); 
+                                        const svgContainer = createSpan(); 
                                         setSvg(svgContainer, namespaceSvgIds(fileData)); 
                                         const svgNode = svgContainer.querySelector('svg'); 
                                         

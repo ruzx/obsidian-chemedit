@@ -1,6 +1,7 @@
 // "Report a problem or suggestion" — a small modal that prepares a GitHub issue (or copies the text).
 // Also keeps a tiny in-memory ring buffer of the plugin's own console.error messages for the optional system info.
 
+import { str } from "../chem/util";
 import * as OB from "obsidian";
 import { App, Modal, Notice, Setting } from "obsidian";
 import { REPORT_KINDS as KINDS, reportTitle, issueUrl, scrubPaths, type ReportKind as Kind } from "../chem/report";
@@ -12,7 +13,7 @@ const MAX_ERRORS = 8;
 
 /** Remember a plugin error message (and write it to the console). */
 export function logError(msg: string, err?: unknown) {
-  const tail = err instanceof Error ? err.message : err !== undefined ? String(err) : "";
+  const tail = err instanceof Error ? err.message : err !== undefined ? str(err) : "";
   ERRORS.push(`${new Date().toISOString().slice(11, 19)} ${msg}${tail ? ": " + tail : ""}`.slice(0, 300));
   if (ERRORS.length > MAX_ERRORS) ERRORS.shift();
   console.error("ChemEdit: " + msg, err ?? "");

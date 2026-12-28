@@ -136,6 +136,7 @@ dist
 .pnp.*
 main.css
 /txt
+/ignore
 
 # Your own chemistry never belongs in this public repository. To add an example on purpose: git add -f <file>
 private/
@@ -151,3 +152,6 @@ private/
 *.pptx
 *.xlsx
 *.zip
+
+# built by GitHub Actions for each release
+main.js

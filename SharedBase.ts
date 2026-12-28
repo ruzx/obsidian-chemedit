@@ -199,7 +199,7 @@ export class ChemDatabaseRenderer {
                     td.onclick = (e) => {
                         e.stopPropagation();
                         if (td.querySelector('input')) return;
-                        const input = document.createElement('input');
+                        const input = createEl('input');
                         input.value = value || "";
                         input.setCssStyles({ width: "100%", padding: "2px 4px" });
                         td.empty(); td.appendChild(input); input.focus();

@@ -447,7 +447,7 @@ export class OrganicHelpersRenderer {
             html += `</div>`; // End main wrapper
             
 
-            const contentDiv = document.createElement("div");
+            const contentDiv = createDiv();
             setHtml(contentDiv, html);
             wrapper.appendChild(contentDiv);
 
@@ -469,7 +469,7 @@ export class OrganicHelpersRenderer {
                     
                     target.empty(); 
                     
-                    const input = document.createElement('input');
+                    const input = createEl('input');
                     input.type = inputType === 'text' || inputType === 'string' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;

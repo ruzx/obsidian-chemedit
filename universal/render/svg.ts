@@ -886,7 +886,7 @@ export function renderBody(doc: ChemDoc, opts: RenderOptions = {}): RenderResult
     pxPt, wedgeW: r(j.boldWidth) * 1.15, boldW: r(j.boldWidth), hashStep: r(j.hashSpacing) * 0.62,
     cd: false, labelFont: o.fontFamily, captionFont: o.fontFamily, captionSize: 10,
     g, ri, iso, boxes: new Map(), out: [], bg: [], minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity,
-    } as Ctx;
+    };
   })();
   const labels: string[] = [];
   const saveOut = c.out;

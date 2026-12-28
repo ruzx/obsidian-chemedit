@@ -8,7 +8,7 @@ const SVGNS = "http://www.w3.org/2000/svg";
 export function clearEl(el: Element) { while (el.firstChild) el.removeChild(el.firstChild); }
 
 /** Parse a standalone `<svg>…</svg>` string into an element owned by `doc`. Returns null on parse errors. */
-export function parseSvg(svg: string, doc: Document = document): SVGSVGElement | null {
+export function parseSvg(svg: string, doc: Document = activeDocument): SVGSVGElement | null {
   if (!svg) return null;
   svg = svg.trim();
   // icon strings are often written without a namespace; XML parsing needs it to produce real SVG elements

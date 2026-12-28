@@ -221,16 +221,28 @@ export interface Contrast { D: Float32Array; darker: Uint8Array; w: number; h: n
 
 /** Colour distance of each pixel from the local background (large box blur). */
 export function contrastMap(plate: Img): Contrast {
-  const w = plate.width, h = plate.height;
-  const bg = boxBlurRGB(plate, Math.max(4, Math.round(Math.min(w, h) / 9)));
+  const w = plate.width, h = plate.height, r = Math.max(4, Math.round(Math.min(w, h) / 9));
+  let bg = boxBlurRGB(plate, r);
   const D = new Float32Array(w * h), darker = new Uint8Array(w * h);
   let sum = 0, sum2 = 0;
-  for (let i = 0; i < w * h; i++) {
-    const dr = plate.data[i * 4] - bg[0][i], dg = plate.data[i * 4 + 1] - bg[1][i], db = plate.data[i * 4 + 2] - bg[2][i];
-    const v = Math.sqrt(dr * dr + dg * dg + db * db);
-    D[i] = v; sum += v; sum2 += v * v;
-    darker[i] = dr + dg + db < 0 ? 1 : 0;
-  }
+  const measure = () => {
+    sum = 0; sum2 = 0;
+    for (let i = 0; i < w * h; i++) {
+      const dr = plate.data[i * 4] - bg[0][i], dg = plate.data[i * 4 + 1] - bg[1][i], db = plate.data[i * 4 + 2] - bg[2][i];
+      const v = Math.sqrt(dr * dr + dg * dg + db * db);
+      D[i] = v; sum += v; sum2 += v * v;
+      darker[i] = dr + dg + db < 0 ? 1 : 0;
+    }
+  };
+  measure();
+  // A strong spot also darkens the background around itself, and its surroundings then look like further spots.
+  // So take the background again without the pixels that stand out.
+  const m0 = sum / D.length, limit = Math.max(10, m0 + Math.sqrt(Math.max(0, sum2 / D.length - m0 * m0)));
+  const rest = { width: w, height: h, data: new Uint8ClampedArray(plate.data) }, share = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+  for (let i = 0; i < w * h; i++) { const keep = D[i] <= limit; if (!keep) rest.data[i * 4] = rest.data[i * 4 + 1] = rest.data[i * 4 + 2] = 0; share.data[i * 4] = keep ? 255 : 0; }
+  const sumOf = boxBlurRGB(rest, r), part = boxBlurRGB(share, r)[0];
+  bg = bg.map((old, c) => old.map((v, i) => (part[i] > 12 ? (sumOf[c][i] * 255) / part[i] : v)));
+  measure();
   const mean = sum / D.length, std = Math.sqrt(Math.max(0, sum2 / D.length - mean * mean));
   return { D, darker, w, h, mean, std };
 }

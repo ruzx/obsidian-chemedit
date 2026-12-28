@@ -16,12 +16,30 @@ export function codeNumbersIn(name: string, prefix: string): number[] {
 export function matchExperiment<T extends { code: string }>(name: string, prefix: string, exps: T[]): T | null {
   const nums = codeNumbersIn(name, prefix);
   if (!nums.length) return null;
-  const re = new RegExp(`^${esc(prefix)}[-_ ]?0*(\\d+)$`, "i");
-  for (const n of nums) {
-    const hit = exps.find((e) => { const m = re.exec(e.code.trim()); return !!m && parseInt(m[1]) === n; });
-    if (hit) return hit;
+  // "EXP-450" itself first, then a note or folder with a title behind the code ("EXP-450 Suzuki")
+  for (const tail of ["$", "[ _]"]) {
+    const re = new RegExp(`^${esc(prefix)}[-_ ]?0*(\\d+)${tail}`, "i");
+    for (const n of nums) {
+      const hit = exps.find((e) => { const m = re.exec(e.code.trim()); return !!m && parseInt(m[1]) === n; });
+      if (hit) return hit;
+    }
   }
   return null;
+}
+
+/** Highest experiment number among these names; 0 when there is none. */
+export function lastNumber(names: string[], prefix: string): number {
+  const re = new RegExp(`^${esc(prefix)}[-_ ]?(\\d+)`, "i");
+  return names.reduce((m, x) => Math.max(m, parseInt(re.exec(x)?.[1] ?? "0")), 0);
+}
+
+/** A code written like the existing ones: RS253 next to RS252, EXP-007 next to EXP-006. */
+export function formatCode(n: number, prefix: string, names: string[]): string {
+  const re = new RegExp(`^(${esc(prefix)})([-_ ]?)(\\d+)(?=$|[ _])`, "i");
+  const all = names.map((x) => re.exec(x)).filter((m): m is RegExpExecArray => !!m).sort((a, b) => parseInt(b[3]) - parseInt(a[3]));
+  if (!all.length) return `${prefix}${/[-_ ]$/.test(prefix) ? "" : "-"}${String(n).padStart(3, "0")}`;
+  const padded = all.find((m) => m[3].startsWith("0"));
+  return `${all[0][1]}${all[0][2]}${String(n).padStart(padded ? padded[3].length : 0, "0")}`;
 }
 
 /** Markdown for an attached file: images as ![[…]], spectra / tables / PDFs as a chem-attach block, other files as a link. */

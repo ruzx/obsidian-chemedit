@@ -7,7 +7,10 @@ import { SavedView, rowPasses, yieldColor, newViewId } from "../chem/views";
 import { App, Component, FuzzySuggestModal, ItemView, Menu, Modal, Notice, Setting, TFile, WorkspaceLeaf, ViewStateResult, debounce, setIcon, stringifyYaml, normalizePath, MarkdownView } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { parseElnYaml, updateElnInFile, STATUSES, PromptModal } from "./eln";
+import { lookupCas } from "./names";
 import { searchVault, VaultHit } from "./vaultsearch";
+import { askConfirm } from "./attachments";
+import { StockPanel, addStockFile, stockFiles, stockSummary, loadStock, stockSuggestions } from "./stockview";
 import { openFeedback, logError } from "./feedback";
 import { nmrBlock } from "./nmrview";
 import { SYNTH_PLAN_EXAMPLE } from "./synthplan";
@@ -42,12 +45,21 @@ const today = () => isoDate();
 const daysBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 864e5;
 const hasTag = (fm: Fm | null | undefined, tags: string[]) => { const t = fm?.tags; const arr: unknown[] = Array.isArray(t) ? t : typeof t === "string" ? t.split(/[\s,]+/) : []; return arr.some((x) => tags.includes(str(x).replace(/^#/, "").toLowerCase())); };
 
+/** Record action: fill in a missing CAS number. */
+const FIND_CAS: MAction = { l: "Find CAS number online", icon: "search", when: (fm) => !fm.cas && !!(fm.smiles || fm.name), run: async (fm, c) => {
+  const cas = await lookupCas({ name: str(fm.name), smiles: str(fm.smiles) });
+  if (!cas) { new Notice("No CAS number found"); return; }
+  await c.plugin.app.fileManager.processFrontMatter(c.rec.file, (x: Fm) => { x.cas = cas; });
+  new Notice(`CAS ${cas} (PubChem). Please check it against the bottle.`);
+} };
+
 export const MODULES: ModuleDef[] = [
   {
     id: "compounds", title: "Compounds", sub: "Reference structures, building blocks and your products", icon: "hexagon", folder: "Library", tags: ["library", "compound"], newLabel: "Add compound", structure: true,
     fields: [{ k: "name", l: "Name", col: true }, { k: "smiles", l: "Structure (SMILES)", t: "smiles" }, { k: "code", l: "Code", col: true, ph: "RS-012" }, { k: "cas", l: "CAS", col: true }, { k: "project", l: "Project", col: true }, { k: "notes", l: "Notes" }],
     actions: [
       { l: "Copy SMILES", icon: "copy", when: (fm) => !!fm.smiles, run: async (fm) => { await navigator.clipboard.writeText(str(fm.smiles)); new Notice("SMILES copied"); } },
+      FIND_CAS,
       { l: "Add to inventory", icon: "package-plus", when: () => true, run: (fm, c) => c.view.newRecord("inventory", { name: fm.name, smiles: fm.smiles, cas: fm.cas }) },
     ],
     body: (fm) => `# ${str(fm.name)}\n\n\`\`\`smiles\n${str(fm.smiles)}\n\`\`\`\n\n## Properties & data\n\n\n## Used in\n\n`,
@@ -61,6 +73,7 @@ export const MODULES: ModuleDef[] = [
       { l: "Return", icon: "log-in", when: (fm) => fm.status === "Checked out", fm: true, run: (fm, c) => { fm.status = "Available"; fm.checked_out_by = ""; fm.last_updated = c.today; } },
       { l: "Mark low", icon: "battery-low", when: (fm) => fm.status !== "Low", fm: true, run: (fm, c) => { fm.status = "Low"; fm.last_updated = c.today; } },
       { l: "Find structure online (CAS/name)", icon: "search", when: (fm) => !fm.smiles, run: async (fm, c) => { const s = await c.plugin.resolveName(str(fm.cas) || str(fm.name)); if (!s) { new Notice("Not found"); return; } await c.plugin.app.fileManager.processFrontMatter(c.rec.file, (x: Fm) => { x.smiles = s; const p = propsOf(s); if (p && !x.mw) x.mw = +p.mw.toFixed(3); }); new Notice("Structure added"); } },
+      FIND_CAS,
       { l: "Reorder", icon: "shopping-cart", when: () => true, run: (fm, c) => c.view.newRecord("orders", { name: fm.name, supplier: fm.supplier, catalog: fm.catalog, type: "Chemical", amount: fm.amount }) },
     ],
     alert: (fm, t) => fm.status === "Empty" ? "Empty — reorder" : fm.status === "Low" ? "Low stock" : fm.expiry && daysBetween(t, str(fm.expiry)) < 0 ? "Expired" : fm.expiry && daysBetween(t, str(fm.expiry)) < 30 ? "Expires soon" : null,
@@ -157,7 +170,7 @@ export class LabCore extends Component {
   private subQuery: ChemDoc | null = null;
   private expCache: ExpRow[] | null = null;
   private lastMd: MarkdownView | null = null;
-  private vs: { q: string; hits: VaultHit[] | null; busy: boolean } = { q: "", hits: null, busy: false };
+  private vs: { q: string; hits: VaultHit[] | null; busy: boolean; doc?: ChemDoc } = { q: "", hits: null, busy: false };
   private findInput: HTMLInputElement | null = null;
   focus: string | undefined;
   /** project the synthesis map opens on (from a project card) */
@@ -200,7 +213,13 @@ export class LabCore extends Component {
   }
   onunload() { this.observer?.disconnect(); }
 
-  go(p: PageId, focus?: string) { this.focus = focus; this.page = p; this.q = ""; this.filter = ""; this.expProject = ""; this.minYield = undefined; this.colorBy = undefined; this.subQuery = null; this.mode = MOD.get(p)?.structure ? "cards" : "table"; this.drawNav(); void this.renderPage(); }
+  /** Stock list shown on the inventory or library page; "" = the notes. */
+  private stock: string | undefined;
+  private stockPanel: { path: string; panel: StockPanel } | null = null;
+  private stockStart: { q?: string; struct?: ChemDoc | null; draw?: boolean } | null = null;
+  openStock(page: PageId, path: string, start: { q?: string; struct?: ChemDoc | null } = {}) { this.go(page, undefined, { path, start }); }
+
+  go(p: PageId, focus?: string, stock?: { path: string; start: { q?: string; struct?: ChemDoc | null } }) { this.stock = stock?.path; this.stockStart = stock?.start ?? null; this.focus = focus; this.page = p; this.q = ""; this.filter = ""; this.expProject = ""; this.minYield = undefined; this.colorBy = undefined; this.subQuery = null; this.mode = MOD.get(p)?.structure ? "cards" : "table"; this.drawNav(); void this.renderPage(); }
 
   private drawNav() {
     const n = this.nav;
@@ -266,6 +285,9 @@ export class LabCore extends Component {
 
   private async renderPage(soft = false) {
     if (!this.main) return;
+    // a stock list reads its own file again when that changes; what you typed and opened there stays
+    if (soft && this.stockPanel && this.stock === this.stockPanel.path) return;
+    if (this.stockPanel) { this.removeChild(this.stockPanel.panel); this.stockPanel = null; }
     const scroll = soft ? this.main.scrollTop : 0;
     this.observer?.disconnect();
     this.queue = [];
@@ -419,7 +441,7 @@ export class LabCore extends Component {
     att.createDiv({ cls: "ce-lab-panelh", text: "Needs attention" });
     const alerts: Array<{ r: Rec; msg: string; icon: string }> = [];
     for (const m of MODULES) if (m.alert) for (const r of recs[m.id]) { const a = m.alert(r.fm, t); if (a) alerts.push({ r, msg: a, icon: m.icon }); }
-    for (const e of exps) if (e.d.status === "Running" && e.d.started && daysBetween(String(e.d.started).slice(0, 10), t) > 3) alerts.push({ r: { file: e.f, title: e.d.code ?? e.f.basename } as Rec, msg: "Running > 3 days", icon: "flask-conical" });
+    for (const e of exps) if (e.d.status === "Running" && e.d.started && daysBetween(str(e.d.started).slice(0, 10), t) > 3) alerts.push({ r: { file: e.f, title: e.d.code ?? e.f.basename } as Rec, msg: "Running > 3 days", icon: "flask-conical" });
     if (!alerts.length) att.createDiv({ cls: "ce-lab-empty", text: "All good — nothing needs attention." });
     for (const a of alerts.slice(0, 12)) {
       const row = att.createDiv({ cls: "ce-lab-alert" });
@@ -479,6 +501,8 @@ export class LabCore extends Component {
       if (this.vs.busy) { out.createDiv({ cls: "ce-lab-muted", text: "Searching the vault…" }); return; }
       const hits = this.vs.hits;
       if (!hits) return;
+      const q = this.vs.doc;
+      if (q) void stockSummary(this.plugin, out.createDiv(), "", q, "substructure", (page, f) => this.openStock(page, f.path, { struct: q }));
       if (!hits.length) { out.createDiv({ cls: "ce-lab-empty", text: "No structure in the vault contains this fragment." }); return; }
       out.createDiv({ cls: "ce-lab-muted", text: `${hits.length} note${hits.length === 1 ? "" : "s"} contain this substructure` });
       const list = out.createDiv({ cls: "ce-lab-findlist" });
@@ -501,7 +525,7 @@ export class LabCore extends Component {
         try { qd = parseAny(q); } catch { new Notice("Could not read this SMILES"); return; }
       }
       if (!qd.atoms.length) { new Notice("The query has no atoms"); return; }
-      this.vs = { q: inp.value.trim(), hits: null, busy: true };
+      this.vs = { q: inp.value.trim(), hits: null, busy: true, doc: qd };
       show();
       try { this.vs.hits = await searchVault(this.app, qd); } catch (e) { logError("vault search failed", e); this.vs.hits = []; new Notice("Search failed — see Report a problem"); }
       this.vs.busy = false;
@@ -543,7 +567,8 @@ export class LabCore extends Component {
     tile("activity", "NMR prediction", "Predicted 1H / 13C spectrum, peak table and ACS text from a structure.", blk("NMR prediction block", "A chem-nmr block predicts the 1H / 13C spectrum of a structure, with peak table and ACS-style text.", nmrBlock("CC(=O)Oc1ccccc1C(=O)O")));
     tile("search", "Substructure search", "Find every note that contains a fragment (see Find in vault above).", () => { det.scrollIntoView?.({ block: "nearest" }); this.findInput?.scrollIntoView({ block: "center", behavior: "smooth" }); this.findInput?.focus(); });
     tile("paperclip", "Attachments & inbox", "Spectra, photos and Excel files next to each experiment; drop files into the inbox folder.", blk("Attachments", "A chem-attach block shows a spectrum (JCAMP-DX), an Excel / CSV table or an image from the vault. Files dropped into the inbox folder are filed into the experiment named in their file name. Right-click an image to annotate a copy.", "```chem-attach\nfile: ELN/EXP-001/1H NMR.jdx\ncaption: 1H NMR, CDCl3\n```\n", { l: "File the inbox now", run: () => runCommand(this.app, `${this.plugin.manifest.id}:eln-file-inbox`) }));
-    tile("camera", "Photo to experiment", "Pick an experiment, take the photo, and it lands in the lab book.", () => runCommand(this.app, `${this.plugin.manifest.id}:eln-photo-to-experiment`));
+    tile("camera", "Lab photo", "Put a paper with the experiment code in the picture: the photo goes to that experiment.", () => runCommand(this.app, `${this.plugin.manifest.id}:lab-photo`));
+    tile("scan-line", "TLC photo", "The same for a TLC plate, with Rf values.", () => runCommand(this.app, `${this.plugin.manifest.id}:lab-photo-tlc`));
     tile("file-text", "Supporting information", "Draft the SI of a project from its experiments.", () => runCommand(this.app, `${this.plugin.manifest.id}:eln-supporting-info`));
     tile("pen-tool", "Structure blocks", "Type SMILES in a smiles block, or draw — rendered in ACS style.", blk("Structure block", "Any ```smiles, ```mol or ```chemedit block renders as a structure; double-click it to edit. Inline: $smiles=CCO.", "```smiles\nCC(=O)Oc1ccccc1C(=O)O\n```\n", { l: "Draw a structure…", run: () => this.plugin.openEditor(null, (r) => void this.insertBlockText("```smiles\n" + r.smiles + "\n```\n", "Structure"), { title: "New structure", saveLabel: "Insert" }) }));
   }
@@ -569,8 +594,7 @@ export class LabCore extends Component {
     const st = (e: ExpRow) => e.d.status ?? "Planned";
     const setStatus = async (e: ExpRow, s: string) => {
       if (st(e) === s) return;
-      await updateElnInFile(this.app, e.f, (d) => { d.status = s; });
-      e.d.status = s;
+      await updateElnInFile(this.app, e.f, (d) => { d.status = s; }, this.plugin.settings.elnLockCompleted !== false).then((ok) => { if (ok) e.d.status = s; });
       draw();
     };
     const statusMenu = (e: ExpRow, ev: MouseEvent) => {
@@ -807,13 +831,22 @@ export class LabCore extends Component {
       if (this.fixedFolder) fb.remove();
       fb.onclick = () => new FolderPrompt(this.app, m.title, this.folderOf(m.id), async (v) => { this.plugin.settings.labFolders = { ...(this.plugin.settings.labFolders ?? {}), [m.id]: v }; await this.plugin.saveSettings(); void this.renderPage(); }).open();
       if (m.id === "inventory" || m.id === "compounds") {
-        const ib = el.createEl("button", { cls: "ce-lab-importbtn", attr: { "aria-label": "Import a CSV export (e.g. KLARA / ChemInventory): name, CAS, SMILES, MW, amount, location…" } });
-        setIcon(ib.createSpan(), "file-up"); ib.createSpan({ text: "Import CSV" });
-        ib.onclick = () => {
+        const ib = el.createEl("button", { cls: "ce-lab-importbtn", attr: { "aria-label": "Add a list from another program, for example a KLARA or ChemInventory export" } });
+        setIcon(ib.createSpan(), "file-up"); ib.createSpan({ text: "Add a list…" });
+        ib.onclick = (e) => {
+          const mm = new Menu();
+          if (this.plugin.settings.stockLists !== false) mm.addItem((i) => i.setTitle("Keep it as one list (fast, any size; .csv, .xlsx, .dwar)").setIcon("table").onClick(() => addStockFile(this.plugin, m.id as "inventory" | "compounds", (f) => { this.stock = f.path; void this.renderPage(); })));
+          mm.addItem((i) => i.setTitle("Make one note per row (.csv, small lists)").setIcon("files").onClick(() => perRow()));
+          mm.showAtMouseEvent(e);
+        };
+        const perRow = () => {
           const inp = createEl("input"); inp.type = "file"; inp.accept = ".csv,.tsv,.txt"; inp.multiple = true;
           inp.onchange = async () => {
             let total = 0, skipped = 0;
-            for (const file of Array.from(inp.files ?? [])) { const r = await importCsv(this.plugin, m, this.folderOf(m.id), await file.text()); total += r.created; skipped += r.skipped; }
+            for (const file of Array.from(inp.files ?? [])) {
+              const text = await file.text(), n = text.split("\n").length - 1;
+              if (n > 300 && !(await askConfirm(this.app, `${file.name} has about ${n} rows. This makes ${n} notes, which can slow Obsidian down. “Keep it as one list” does not.`, "Make the notes"))) continue;
+              const r = await importCsv(this.plugin, m, this.folderOf(m.id), text); total += r.created; skipped += r.skipped; }
             new Notice(`Imported ${total} item(s)${skipped ? `, ${skipped} already present` : ""}`);
             window.setTimeout(() => void this.renderPage(), 800);
           };
@@ -829,6 +862,7 @@ export class LabCore extends Component {
       };
     };
     this.head(m.title, m.sub, { l: m.newLabel, run: () => this.newRecord(m.id) }, extra);
+    if (this.stockTabs(m.id, recs.length)) return;
     const counts = new Map<string, number>();
     for (const r of recs) counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
     const list = () => {
@@ -911,12 +945,33 @@ export class LabCore extends Component {
       setIcon(sb.createSpan({ cls: "ce-lab-chipicon" }), "search");
       sb.onclick = () => {
         if (this.subQuery) { this.subQuery = null; void this.renderPage(); return; }
-        this.plugin.openEditor(null, (res) => { this.subQuery = res.doc; void this.renderPage(); }, { title: "Draw substructure query", saveLabel: "Search" });
+        this.drawQuery();
       };
     } : undefined });
     const body = this.main.createDiv({ cls: "ce-lab-body" });
     list();
   }
+
+  /** Notes or one of the list files of this folder. True when a list is shown. */
+  private stockTabs(id: PageId, notes: number): boolean {
+    if (id !== "inventory" && id !== "compounds") return false;
+    const files = stockFiles(this.plugin, id, this.folderOf(id)), draw = this.focus === "structure";
+    this.focus = undefined;
+    if (draw && !files.length) { window.setTimeout(() => this.drawQuery(), 0); return false; }
+    if (!files.length) return false;
+    if (this.stock === undefined || (this.stock && !files.some((f) => f.path === this.stock))) this.stock = draw || !notes ? files[0].path : "";
+    const tabs = this.main.createDiv({ cls: "ce-lab-toolbar" }).createDiv({ cls: "ce-lab-chips" });
+    const tab = (path: string, text: string) => { const b = tabs.createEl("button", { cls: "ce-lab-chip" + (this.stock === path ? " is-on" : ""), text }); b.onclick = () => { this.stock = path; this.stockStart = null; void this.renderPage(); }; return b; };
+    tab("", `Notes ${notes}`);
+    for (const f of files) { const b = tab(f.path, f.name); void loadStock(this.plugin, f).then((l) => { if (b.isConnected) b.setText(`${f.name} ${l.rows.length}`); }, () => { /* said in the list */ }); }
+    const file = files.find((f) => f.path === this.stock);
+    if (!file) return false;
+    const panel = new StockPanel(this.plugin, this.main.createDiv(), file, { ...this.stockStart, draw });
+    this.stockStart = null;
+    this.stockPanel = { path: file.path, panel: this.addChild(panel) };
+    return true;
+  }
+  private drawQuery() { this.plugin.openEditor(null, (res) => { this.subQuery = res.doc; void this.renderPage(); }, { title: "Draw substructure query", saveLabel: "Search" }); }
 
   private async runAction(a: MAction, r: Rec) {
     const ctx: ActCtx = { plugin: this.plugin, user: this.plugin.settings.userName || "me", today: today(), rec: r, view: this };
@@ -935,7 +990,7 @@ export class LabCore extends Component {
       if (id === "protocols" && !data.author) data.author = this.plugin.settings.userName || "";
       if (data.smiles) { const p = propsOf(str(data.smiles)); if (p) { data.formula = p.formula; data.mw = +p.mw.toFixed(3); } }
       data.created = today();
-      const safe = String(fm.name || m.newLabel).replace(/[\\/:*?"<>|#^[\]]/g, "-").trim();
+      const safe = String((fm.name as string) || m.newLabel).replace(/[\\/:*?"<>|#^[\]]/g, "-").trim();
       let path = normalizePath(`${folder}/${safe}.md`), k = 2;
       while (this.app.vault.getAbstractFileByPath(path)) path = normalizePath(`${folder}/${safe} ${k++}.md`);
       const file = await this.app.vault.create(path, `---\n${stringifyYaml(data)}---\n${m.body(data)}`);
@@ -1167,12 +1222,18 @@ class RecordModal extends Modal {
       else { pv.addClass("is-empty"); pv.setText("No structure yet"); }
       const bs = sw.createDiv({ cls: "ce-lab-modalbtns" });
       bs.createEl("button", { text: "Draw…" }).onclick = () => this.plugin.openEditor(str(this.fm.smiles) || null, (r) => { this.fm.smiles = r.smiles; this.draw(); }, { title: str(this.fm.name) || "Structure" });
-      bs.createEl("button", { text: "From name" }).onclick = async () => {
-        const nm = str(this.fm.name).trim();
-        if (!nm) { new Notice("Enter a name first"); return; }
+      bs.createEl("button", { text: "From name or CAS" }).onclick = async () => {
+        const typed = str(this.fm.cas).trim(), nm = str(this.fm.name).trim() || typed;
+        if (!nm) { new Notice("Enter a name or CAS number first"); return; }
         new Notice(`Looking up ${nm}…`);
-        const s = await this.plugin.resolveName(nm);
-        if (s) { this.fm.smiles = s; this.draw(); } else new Notice("Not found");
+        const s = (await this.plugin.resolveName(nm)) ?? (typed && typed !== nm ? await this.plugin.resolveName(typed) : null);
+        if (!s) { new Notice("Not found"); return; }
+        this.fm.smiles = s;
+        if (!typed && this.m.fields.some((f) => f.k === "cas")) {
+          const cas = await lookupCas({ smiles: s });
+          if (cas) { this.fm.cas = cas; new Notice(`CAS ${cas} (PubChem). Please check it against the bottle.`); }
+        }
+        this.draw();
       };
     }
     for (const f of this.m.fields) {
@@ -1197,25 +1258,29 @@ export { docToSmiles, fmtMass };
 
 /** Pick a compound from the Compounds library or Inventory (used by the ELN “+ Reagent” menu). */
 export interface PickedCompound { name: string; smiles: string; src: string; extra: string; cas?: string; lot?: string; mw?: number }
+/** Every record of the compounds library and the inventory. */
+export function listCompounds(plugin: ChemEditPlugin): PickedCompound[] {
+    const out: PickedCompound[] = [];
+    for (const id of ["compounds", "inventory"] as const) {
+      const m = MOD.get(id)!;
+      const folder = (plugin.settings.labFolders?.[id] ?? m.folder).replace(/\/$/, "");
+      for (const f of plugin.app.vault.getMarkdownFiles()) {
+        const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter as Fm | undefined;
+        if (!fm || !(f.path.startsWith(folder + "/") || hasTag(fm, m.tags))) continue;
+        const mw = Number(fm.mw);
+        out.push({ name: str(fm.name) || f.basename, smiles: str(fm.smiles), src: id === "compounds" ? "Library" : "Inventory", extra: [fm.cas ? "CAS " + str(fm.cas) : "", str(fm.location), str(fm.amount), id === "inventory" && ["Empty", "Low"].includes(str(fm.status)) ? str(fm.status).toLowerCase() : ""].filter(Boolean).join(" · "), cas: str(fm.cas) || undefined, lot: str(fm.lot) || undefined, mw: isFinite(mw) && mw > 0 ? mw : undefined });
+      }
+    }
+    return out;
+}
 export class CompoundPicker extends FuzzySuggestModal<PickedCompound> {
   constructor(private plugin: ChemEditPlugin, private onPick: (c: PickedCompound) => void) {
     super(plugin.app);
     this.setPlaceholder("Search compounds library & inventory…");
+    void stockSuggestions(plugin).then((l) => { this.lists = l.map((r) => ({ name: r.name, get smiles() { return r.smiles ?? ""; }, src: r.src, extra: [r.cas ? "CAS " + r.cas : "", r.extra ?? ""].filter(Boolean).join(" · "), cas: r.cas, lot: r.lot, mw: r.mw })); if (l.length) this.inputEl.dispatchEvent(new Event("input")); });
   }
-  getItems() {
-    const out: PickedCompound[] = [];
-    for (const id of ["compounds", "inventory"] as const) {
-      const m = MOD.get(id)!;
-      const folder = (this.plugin.settings.labFolders?.[id] ?? m.folder).replace(/\/$/, "");
-      for (const f of this.app.vault.getMarkdownFiles()) {
-        const fm = this.app.metadataCache.getFileCache(f)?.frontmatter as Fm | undefined;
-        if (!fm || !(f.path.startsWith(folder + "/") || hasTag(fm, m.tags))) continue;
-        const mw = Number(fm.mw);
-        out.push({ name: str(fm.name) || f.basename, smiles: str(fm.smiles), src: id === "compounds" ? "Library" : "Inventory", extra: [fm.cas ? "CAS " + str(fm.cas) : "", str(fm.location), str(fm.amount)].filter(Boolean).join(" · "), cas: str(fm.cas) || undefined, lot: str(fm.lot) || undefined, mw: isFinite(mw) && mw > 0 ? mw : undefined });
-      }
-    }
-    return out;
-  }
+  private lists: PickedCompound[] = [];
+  getItems() { return [...listCompounds(this.plugin), ...this.lists]; }
   getItemText(i: PickedCompound) { return `${i.name} — ${i.src}${i.extra ? " · " + i.extra : ""}`; }
   onChooseItem(i: PickedCompound) { this.onPick(i); }
 }

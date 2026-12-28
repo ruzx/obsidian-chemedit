@@ -29,6 +29,6 @@ export function scrubPaths(s: string): string {
     .replace(/(^|[\s("'])\/(?:home|Users|mnt|media|Volumes|tmp|var|private)\/[^\n"'<>:)]*/g, "$1<path>")
     // SMILES, InChI and other long strings without spaces that are not words
     .replace(/(^|\s)InChI\S*/g, "$1<text>")
-    .replace(/(^|[\s:(])(?=\S*[=#@\[\]()\d])(?=\S*[A-Za-z]\S*[=#@()\[\]\d]\S*)[A-Za-z0-9@+\-\[\]()=#%\\/.*]{8,}(?=$|[\s,;:])/g, "$1<text>")
+    .replace(/(^|[\s:(])(?=\S*[=#@[\]()\d])(?=\S*[A-Za-z]\S*[=#@()[\]\d]\S*)[A-Za-z0-9@+\-[\]()=#%\\/.*]{8,}(?=$|[\s,;:])/g, "$1<text>")
     .replace(/[^\s/\\"'(]+\.(?:cdxml?|mol|sdf?|rxn|ket|smi|svg|md|chemedit|nmr|jdx|mnova|xlsx?|csv|pdf|png|jpe?g)\b/gi, "<file>");
 }

@@ -20,7 +20,12 @@ export const SECTIONS: Record<SectionKey, { title: string; re: RegExp }> = {
 };
 const SECTION_LABEL: Record<SectionKey, string> = { remarks: "Remarks", equipment: "Equipment", experimental: "Experimental", workup: "Work-up", analytical: "Analytical", conclusion: "Conclusion" };
 
-export interface ElnCtx { plugin: ChemEditPlugin; file: TFile; data: ElnData; calc: ElnCalc }
+export interface ElnCtx {
+  plugin: ChemEditPlugin; file: TFile; data: ElnData; calc: ElnCalc;
+  /** where pictures go, when that is not decided by the note (photos taken before the experiment has a note) */
+  folder?: string;
+}
+export const pictureFolder = (c: ElnCtx) => c.folder ?? mediaFolderFor(c.file, c.plugin.settings.elnMediaFolder);
 
 import { nowHM, dateStamp, fileStamp } from "./dates";
 export { nowHM, dateStamp, fileStamp };
@@ -104,7 +109,7 @@ export const PHRASES: Record<SectionKey, string[]> = {
     "The reaction was monitored by TLC.", "Full conversion of the starting material (TLC).", "mL of water were added to the reaction mixture.", "The reaction was quenched with sat. aq. NH₄Cl.",
   ],
   workup: [
-    "The solvent was removed under reduced pressure.", "The aqueous layer was extracted three times with 10 mL of ethyl acetate.",
+    "The solvent was removed under reduced pressure.", "The reaction mixture was quenched with sat. aq. NaHCO₃ and extracted with EtOAc (3×). The combined organic layers were washed with brine, dried over Na₂SO₄, filtered, and concentrated under reduced pressure.", "The aqueous layer was extracted three times with 10 mL of ethyl acetate.",
     "The combined organic layers were washed once with 10 mL of brine and dried over sodium sulphate.", "dried over MgSO₄", "The mixture was filtered through a pad of Celite.",
     "The solid was collected by filtration and washed with ", "For a better phase separation during the extraction.", "m(crude) = ", "The crude product was purified by column chromatography.",
   ],
@@ -496,7 +501,7 @@ export class ElectroModal extends BuilderModal {
   constructor(ctx: ElnCtx) {
     super(ctx, "experimental", "Electrolysis");
     const d = ctx.data;
-    this.s = { F: String(d.charge_F ?? "2.0"), mA: String(d.current_mA ?? ""), area: String(d.area_cm2 ?? ""), anode: str(d.anode) || "graphite", cathode: str(d.cathode) || "graphite", electrolyte: str(d.electrolyte) || "nBu₄NBF₄", conc: String(d.electrolyte_M ?? "0.05"), rpm: "300", vStart: "", vEnd: "", temp: d.temperature ?? "room temperature" };
+    this.s = { F: String((d.charge_F as string | number | undefined) ?? "2.0"), mA: String((d.current_mA as string | number | undefined) ?? ""), area: String((d.area_cm2 as string | number | undefined) ?? ""), anode: str(d.anode) || "graphite", cathode: str(d.cathode) || "graphite", electrolyte: str(d.electrolyte) || "nBu₄NBF₄", conc: String((d.electrolyte_M as string | number | undefined) ?? "0.05"), rpm: "300", vStart: "", vEnd: "", temp: d.temperature ?? "room temperature" };
   }
   build(body: HTMLElement) {
     const grid = body.createDiv({ cls: "ce-lb-grid" });
@@ -613,7 +618,7 @@ export class PhotoModal extends Modal {
     go.onclick = async () => {
       if (!this.blob) { new Notice("Take or choose a photo first"); return; }
       const code = (this.ctx.data.code || this.ctx.file.basename).replace(/[\\/:*?"<>|\s]/g, "_");
-      const f = await saveBinary(this.app, mediaFolderFor(this.ctx.file, this.ctx.plugin.settings.elnMediaFolder), `Photo_${code}_${fileStamp()}.jpg`, this.blob);
+      const f = await saveBinary(this.app, pictureFolder(this.ctx), `Photo_${code}_${fileStamp()}.jpg`, this.blob);
       await insertIntoNote(this.app, this.ctx.file, `![[${f.name}|320]]\n*${nowHM()}${this.caption ? " — " + this.caption : ""}*`, this.section, { date: this.section === "experimental" });
       this.close();
     };

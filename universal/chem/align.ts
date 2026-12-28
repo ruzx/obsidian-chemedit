@@ -28,7 +28,7 @@ function units(doc: ChemDoc, sel: Set<number> | null): Unit[] {
       if (d < bd) { bd = d; best = u; }
     });
     best ??= lines.find((u) => cx > u.all.minX && cx < u.all.maxX && b.minY - u.all.maxY < 0.8) ?? null;
-    const o = best as Unit | null;
+    const o: Unit | null = best;
     if (o) { o.ids.add(t.id); o.all = { minX: Math.min(o.all.minX, b.minX), minY: Math.min(o.all.minY, b.minY), maxX: Math.max(o.all.maxX, b.maxX), maxY: Math.max(o.all.maxY, b.maxY) }; }
     else { add([t.id]); lines.push(out[out.length - 1]); }
   }

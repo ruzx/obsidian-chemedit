@@ -1,14 +1,29 @@
 // Basic ELN: ```eln reaction blocks (stoichiometry, scheme, yields), ```eln-list index, experiment notes.
-import { App, setIcon, MarkdownPostProcessorContext, Menu, Modal, Notice, TFile, normalizePath, parseYaml, stringifyYaml } from "obsidian";
+import { App, setIcon, MarkdownPostProcessorContext, Menu, Modal, Notice, TFile, TFolder, Platform, normalizePath, parseYaml, stringifyYaml } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { ChemDoc, buildGraph, components, newId } from "../chem/model";
 import { parseAny, docToSmiles, reactionRoles } from "../chem/index";
-import { ElnData, ElnCompound, Role, calculateEln, fmtMass, fmtVol, fmtMmol, fmtEq, characterizationTemplate, CalcRow, ElnCalc } from "../chem/eln";
+import { ElnData, ElnCompound, Role, calculateEln, greenMetrics, fmtMass, fmtVol, fmtMmol, fmtEq, characterizationTemplate, CalcRow, ElnCalc } from "../chem/eln";
 
 import { insertInSection, ElnCtx, StepModal, PhotoModal, ColumnModal, RecrystModal, AnalyticsModal, RisksModal, EquipmentModal, ElectroModal, ConclusionModal, insertIntoNote, nowHM, dateStamp, suggestHazards } from "./labbook";
 import { TlcModal } from "./tlc";
-import { attachToExperiment } from "./attachments";
-import { CompoundPicker } from "./lab";
+import { attachToExperiment, askConfirm } from "./attachments";
+import { formatCode } from "../attach/inbox";
+import { RecordModal } from "./record";
+import { FolderFiles } from "./folderfiles";
+import { readClip } from "./clipboard";
+import { CompoundPicker, PickedCompound } from "./lab";
+import { reagentTypeahead, withNotice } from "./typeahead";
+import { lockedNotice } from "./elnguard";
+import { lookupCas, lookupGhs } from "./names";
+import { procedurePanel } from "./procview";
+import { withRefs } from "../chem/procedure";
+import { shareLink } from "../chem/share";
+import { Reagent, exactReagent, isCas, looksLikeSmiles, splitVolume, toCompound } from "../chem/reagents";
+import { QtyKind, MASS_UNITS, parseQty, unitFor, editQty, showMass } from "../chem/qty";
+import { isLocked, lock, unlock, setStatus } from "../chem/elnlock";
+import { sharedSynthesis } from "./synthmap";
+import { stepHistory } from "../chem/synthesis";
 import { CalcPicker } from "./calcview";
 import { nmrBlock } from "./nmrview";
 import { setSvg } from "../render/dom";
@@ -16,6 +31,12 @@ import { errMsg } from "../chem/util";
 import { str, isRecord } from "../chem/util";
 import { yamlRecord } from "./blockopts";
 import { isoDate } from "./dates";
+/** Experiment whose "add" row was just used: the new table puts the cursor back there. */
+let addAgain: { path: string; role: Role; until: number } | null = null;
+/** Experiments whose "More" was clicked in the simple view. */
+const fullView = new Set<string>();
+const whenNow = () => `${isoDate()} ${nowHM()}`;
+
 export const STATUSES = ["Planned", "Running", "Work-up", "Purification", "Completed", "Failed", "On hold"];
 
 /** Quote unquoted SMILES values (they may contain '#', ':' or '[') before YAML parsing — same trick as ChemEdit 1.x. */
@@ -124,6 +145,54 @@ export class PromptModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+/** Hazard symbols stored with a compound (also by ChemEdit 1.x). */
+function hazards(host: HTMLElement, c: ElnCompound) {
+  const g = Array.isArray(c.ghs) ? (c.ghs as unknown[]).map(str).filter(Boolean) : [];
+  if (g.length) host.createDiv({ cls: "ce-eln-ghs", text: g.join(" "), attr: { "aria-label": "GHS hazard symbols (PubChem)" } });
+}
+
+/** Code, title, project and date, and the note's own name. */
+class DetailsModal extends Modal {
+  constructor(app: App, private file: TFile, private d: ElnData, private save: (m: (d: ElnData) => void) => void) { super(app); }
+  onOpen() {
+    this.titleEl.setText("Experiment details");
+    const v = { code: this.d.code ?? this.file.basename, title: this.d.title ?? "", project: this.d.project ?? "", date: this.d.date ?? "" };
+    const g = this.contentEl.createDiv({ cls: "ce-eln-details" });
+    for (const [k, label] of [["code", "Code"], ["title", "Title"], ["project", "Project"], ["date", "Date"]] as const) {
+      const l = g.createEl("label");
+      l.createSpan({ text: label });
+      const inp = l.createEl("input", { type: k === "date" && /^(\d{4}-\d\d-\d\d)?$/.test(str(v.date)) ? "date" : "text", value: str(v[k]) });
+      inp.oninput = () => { v[k] = inp.value.trim(); };
+    }
+    const c = this.contentEl.createEl("label", { cls: "ce-lb-check" }), rename = c.createEl("input", { type: "checkbox" });
+    rename.checked = this.file.basename === v.code;
+    c.appendText(" Rename the note to the code");
+    const ok = this.contentEl.createDiv({ cls: "chemedit-modal-buttons ce-modal-row-end" }).createEl("button", { text: "Save", cls: "mod-cta" });
+    ok.onclick = async () => {
+      if (!v.code) { new Notice("The code cannot be empty"); return; }
+      const name = v.code.replace(/[\\/:*?"<>|#^[\]]/g, "-"), move = rename.checked && name !== this.file.basename;
+      if (move && !this.free(name)) { new Notice(`There is already a note called ${name}`); return; }
+      this.close();
+      this.save((x) => { for (const k of ["code", "title", "project", "date"] as const) if (v[k]) x[k] = v[k]; else delete x[k]; });
+      await this.app.fileManager.processFrontMatter(this.file, (fm: Record<string, unknown>) => { for (const k of ["project", "date"] as const) if (fm[k] !== undefined) fm[k] = v[k]; });
+      if (move) await this.rename(name);
+    };
+  }
+  private free(name: string) {
+    const dir = experimentParent(this.file), pre = dir ? dir + "/" : "";
+    return !this.app.vault.getAbstractFileByPath(isFolderNote(this.file) ? `${pre}${name}` : `${pre}${name}.md`);
+  }
+  /** A folder note is renamed together with its folder. */
+  private async rename(name: string) {
+    const f = this.file, folder = isFolderNote(f) ? f.parent : null, dir = experimentParent(f), pre = dir ? dir + "/" : "";
+    try {
+      if (folder) await this.app.fileManager.renameFile(folder, normalizePath(pre + name));
+      await this.app.fileManager.renameFile(f, normalizePath(`${folder ? pre + name + "/" : pre}${name}.md`));
+    } catch (e) { new Notice(`Saved, but the note could not be renamed: ${errMsg(e)}`); }
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
 export class ElnRenderer {
   constructor(private plugin: ChemEditPlugin) {}
 
@@ -146,20 +215,31 @@ export class ElnRenderer {
     try { d = parseElnYaml(source); }
     catch (e) { el.createDiv({ cls: "chemedit-error", text: `ELN: ${errMsg(e)}` }); return; }
     const calc = calculateEln(d);
-    const save = (mut: (d: ElnData) => void) => { mut(d); void this.save(el, ctx, d); };
-    const box = el.createDiv({ cls: "ce-eln" });
+    const locked = isLocked(d);
+    const simpleOn = this.plugin.settings.elnSimple === true, simple = simpleOn && !fullView.has(ctx.sourcePath);
+    const write = (mut: (d: ElnData) => void) => { withRefs(d, mut); void this.save(el, ctx, d); };
+    const save = (mut: (d: ElnData) => void) => { if (locked) { lockedNotice(); return; } write(mut); };
+    const edit = (run: () => void) => { if (locked) lockedNotice(); else run(); };
+    const box = el.createDiv({ cls: "ce-eln" + (locked ? " is-locked" : "") });
 
     // header
     const head = box.createDiv({ cls: "ce-eln-head" });
     const title = head.createDiv({ cls: "ce-eln-title" });
     title.createSpan({ cls: "ce-eln-code", text: d.code || ctx.sourcePath.split("/").pop()!.replace(/\.md$/, "") });
     if (d.title) title.createSpan({ cls: "ce-eln-sub", text: d.title });
+    const file = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+    if (!locked && file instanceof TFile) {
+      const pen = title.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Edit code, title, project and date" } });
+      setIcon(pen, "pencil");
+      pen.onclick = () => new DetailsModal(this.plugin.app, file, d, save).open();
+    }
     const status = head.createEl("button", { cls: `ce-eln-status ce-st-${(d.status ?? "Planned").toLowerCase().replace(/\s/g, "")}`, text: d.status ?? "Planned" });
     status.onclick = (e) => {
       const m = new Menu();
-      for (const s of STATUSES) m.addItem((i) => i.setTitle(s).onClick(() => save((x) => { x.status = s; })));
-      m.showAtMouseEvent(e);
+      for (const s of STATUSES) m.addItem((i) => i.setTitle(s).onClick(() => save((x) => { setStatus(x, s, whenNow(), this.plugin.settings.elnLockCompleted !== false); })));
+      edit(() => m.showAtMouseEvent(e));
     };
+    this.lockBar(box, d, locked, write, file instanceof TFile ? file : null);
     const meta = box.createDiv({ cls: "ce-eln-meta" });
     for (const [k, v] of [["Project", d.project], ["Date", d.date]] as const) if (v) meta.createSpan({ text: `${k}: ${v}` });
 
@@ -169,7 +249,7 @@ export class ElnRenderer {
     if (sch) setSvg(schemeEl, this.plugin.svgFor(sch, { maxHeight: 220 }));
     else schemeEl.createDiv({ cls: "ce-eln-empty", text: "No structures yet — double-click to draw the reaction" });
     schemeEl.title = "Double-click to edit the reaction scheme";
-    const editScheme = () => this.plugin.openEditor(sch ?? null, (r) => save((x) => applySchemeToData(x, r.doc)), { title: "Edit reaction scheme", saveLabel: "Update experiment" });
+    const editScheme = () => edit(() => this.plugin.openEditor(sch ?? null, (r) => save((x) => applySchemeToData(x, r.doc)), { title: "Edit reaction scheme", saveLabel: "Update experiment" }));
     schemeEl.addEventListener("dblclick", (e) => { e.preventDefault(); editScheme(); });
 
     // conditions line (editable)
@@ -180,33 +260,52 @@ export class ElnRenderer {
       this.editable(c.createSpan({ cls: "ce-eln-chip-v", text: d[k] ?? "–" }), String(d[k] ?? ""), "text", (v) => save((x) => { if (v) x[k] = v; else delete x[k]; }));
     }
     if (calc.refMmol !== null) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Scale ${fmtMmol(calc.refMmol)}` });
+    const solvents = calc.rows.filter((r) => r.role === "solvent" && r.volume);
+    if (solvents.length > 1) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Solvent ${fmtVol(solvents.reduce((s, r) => s + r.volume!, 0))} in total` });
     if (calc.concentration !== null) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `c = ${calc.concentration.toFixed(calc.concentration < 0.1 ? 3 : 2)} M` });
-    if (calc.atomEconomy !== null) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Atom economy ${calc.atomEconomy.toFixed(0)}%` });
+    if (calc.atomEconomy !== null && !simple) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Atom economy ${calc.atomEconomy.toFixed(0)}%` });
+    const green = simple ? null : greenMetrics(calc);
+    if (green) for (const [k, v] of [["E-factor", green.eFactor], ["PMI", green.pmi]] as const) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `${k} ${v.toFixed(2)}`, attr: { "aria-label": "From the reagents alone, without solvents and work-up" } });
 
     // stoichiometry table
     const wrap = box.createDiv({ cls: "ce-eln-tablewrap" });
     const t = wrap.createEl("table", { cls: "ce-eln-table" });
     const hr = t.createEl("thead").createEl("tr");
-    for (const h of ["", "Compound", "MW", "eq", "n", "m (mg)", "V (mL)", "ρ / c", ""]) hr.createEl("th", { text: h });
+    const massUnit = MASS_UNITS.find((u) => u === d.mass_unit) ?? "auto";
+    const massHead = (tr: HTMLElement, label: string) => {
+      const b = tr.createEl("th").createEl("button", { cls: "ce-eln-unit", text: `${label} (${massUnit}) ▾`, attr: { "aria-label": "Unit for masses" } });
+      b.onclick = (e) => {
+        const m = new Menu();
+        for (const u of MASS_UNITS) m.addItem((i) => i.setTitle(u === "auto" ? "Automatic (µg, mg, g, kg)" : u).setChecked(u === massUnit).onClick(() => save((x) => { if (u === "auto") delete x.mass_unit; else x.mass_unit = u; })));
+        edit(() => m.showAtMouseEvent(e));
+      };
+    };
+    for (const h of ["", "Compound", "MW", "eq", "n", "m", "V", "ρ / c", ""]) if (h === "m") massHead(hr, "m"); else hr.createEl("th", { text: h });
     const tb = t.createEl("tbody");
-    calc.rows.forEach((r) => this.reagentRow(tb, r, d, save));
+    calc.rows.forEach((r) => this.reagentRow(tb, r, d, save, calc.refMmol, massUnit));
     if (!calc.rows.length) tb.createEl("tr").createEl("td", { attr: { colspan: 9 }, cls: "ce-eln-empty", text: "No reagents yet" });
+    if (!locked) this.addRow(tb, save, ctx.sourcePath);
 
     // products
     const pt = wrap.createEl("table", { cls: "ce-eln-table ce-eln-prod" });
     const phr = pt.createEl("thead").createEl("tr");
-    for (const h of ["", "Product", "MW", "Theory n", "Theory m", "Isolated (mg)", "Yield", ""]) phr.createEl("th", { text: h });
+    for (const h of ["", "Product", "MW", "eq", "Theory n", "Theory m", "Isolated", "Yield", ""]) if (h === "Isolated") massHead(phr, h); else phr.createEl("th", { text: h });
     const ptb = pt.createEl("tbody");
     for (const p of calc.products) {
-      const tr = ptb.createEl("tr");
+      const tr = ptb.createEl("tr", { attr: { "data-src": `product${p.index}` } });
+      const src = (x: ElnData) => x.products![p.index];
       this.thumbCell(tr, p.src.smiles, () => this.plugin.openEditor(p.src.smiles ?? null, (r) => save((x) => { x.products![p.index].smiles = r.smiles; delete x.products![p.index].mw; }), { title: "Edit product" }));
       const nameTd = tr.createEl("td");
       this.editable(nameTd.createDiv({ cls: "ce-eln-name", text: p.src.name || "(unnamed)" }), p.src.name ?? "", "text", (v) => save((x) => { x.products![p.index].name = v; }));
+      hazards(nameTd, p.src);
       if (p.formula) nameTd.createDiv({ cls: "ce-eln-formula", text: p.formula });
-      tr.createEl("td", { text: p.mw ? p.mw.toFixed(2) : "–" });
+      this.mwCell(tr, p.src, p.mw, src, save);
+      this.editable(tr.createEl("td", { cls: "ce-eln-input", text: String(+(Number(p.src.eq) || 1).toFixed(3)) }), str(p.src.eq ?? 1), "number", (v) => save((x) => { if (v === "") delete src(x).eq; else src(x).eq = +v; }));
       tr.createEl("td", { text: fmtMmol(p.theoryMmol) });
-      tr.createEl("td", { text: fmtMass(p.theoryMass) });
-      this.editable(tr.createEl("td", { cls: "ce-eln-input", text: p.src.mass_isolated !== undefined ? String(p.src.mass_isolated) : "—" }), String(p.src.mass_isolated ?? ""), "number", (v) => save((x) => { const pp = x.products![p.index]; if (v === "") delete pp.mass_isolated; else pp.mass_isolated = +v; delete pp.yield; }));
+      tr.createEl("td", { text: massText(p.theoryMass, massUnit) });
+      const iso = p.isoMass, isoTd = tr.createEl("td");
+      this.qtyCell(isoTd.createDiv(), "mass", iso, iso === null ? "—" : massText(iso, massUnit), massUnit, (v) => save((x) => { const pp = x.products![p.index]; if (v === null) delete pp.mass_isolated; else pp.mass_isolated = v; delete pp.yield; delete pp.mmol_isolated; }));
+      if (p.isoMmol !== null) this.qtyCell(isoTd.createDiv({ cls: "ce-eln-formula" }), "amount", p.isoMmol, fmtMmol(p.isoMmol), "auto", (v) => save((x) => { const pp = src(x); delete pp.mass_isolated; delete pp.yield; if (v === null) delete pp.mmol_isolated; else pp.mmol_isolated = v; }));
       const y = tr.createEl("td", { cls: "ce-eln-yield" });
       if (p.yieldPct !== null && isFinite(p.yieldPct)) {
         y.setText(p.yieldPct.toFixed(0) + "%");
@@ -216,36 +315,55 @@ export class ElnRenderer {
       const mb = act.createEl("button", { cls: "clickable-icon", text: "⋯" });
       mb.onclick = (e) => {
         const m = new Menu();
-        m.addItem((i) => i.setTitle("Edit structure").setIcon("pencil").onClick(() => this.plugin.openEditor(p.src.smiles ?? null, (r) => save((x) => { x.products![p.index].smiles = r.smiles; delete x.products![p.index].mw; }))));
+        if (!locked) m.addItem((i) => i.setTitle("Edit structure").setIcon("pencil").onClick(() => this.plugin.openEditor(p.src.smiles ?? null, (r) => save((x) => { x.products![p.index].smiles = r.smiles; delete x.products![p.index].mw; }))));
+        if (!locked) m.addItem((i) => i.setTitle("Purity (%)…").onClick(() => new PromptModal(this.plugin.app, "Purity (%)", "e.g. 97", str(p.src.purity ?? ""), (v) => { const n = parseFloat(v.replace(",", ".")); if (n > 0 && n <= 100) save((x) => { src(x).purity = n; }); else new Notice("Please enter a number from 0 to 100"); }).open()));
+        if (!locked && this.plugin.settings.nameLookup) this.hazardItem(m, p.src, src, save);
         if (p.src.smiles) m.addItem((i) => i.setTitle("Copy characterization template").setIcon("clipboard").onClick(async () => { await navigator.clipboard.writeText(characterizationTemplate(String(p.src.smiles))); new Notice("Characterization template copied (HRMS calcd, EA…)"); }));
         if (p.src.smiles) m.addItem((i) => i.setTitle("Predict NMR → Analytical Data").setIcon("activity").onClick(async () => {
           const f = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
           if (f instanceof TFile) await insertIntoNote(this.plugin.app, f, nmrBlock(String(p.src.smiles), "both", p.src.name ? `name: ${p.src.name}\n` : "").trimEnd(), "analytical");
         }));
-        m.addItem((i) => i.setTitle("Remove product").setIcon("trash").onClick(() => save((x) => { x.products!.splice(p.index, 1); })));
+        if (!locked) m.addItem((i) => i.setTitle("Remove product").setIcon("trash").onClick(() => save((x) => { x.products!.splice(p.index, 1); })));
         m.showAtMouseEvent(e);
       };
     }
-    if (!calc.products.length) ptb.createEl("tr").createEl("td", { attr: { colspan: 8 }, cls: "ce-eln-empty", text: "No product yet" });
+    if (!calc.products.length) ptb.createEl("tr").createEl("td", { attr: { colspan: 9 }, cls: "ce-eln-empty", text: "No product yet" });
 
     for (const w of calc.warnings) box.createDiv({ cls: "ce-eln-warn", text: "⚠ " + w });
+
+    if (file instanceof TFile && !simple && this.plugin.settings.elnProcedure !== false) procedurePanel(this.plugin, box, d, calc, { file, locked, commit: async (text) => {
+      // the note may have been drawn again while the text was open: write to the file, not to the old block
+      let ok = false;
+      const set = (x: ElnData) => { if (text) x.procedure = text; else delete x.procedure; };
+      await updateElnInFile(this.plugin.app, file, (x) => { if (x.code === d.code) { set(x); ok = true; } });
+      if (!ok) save(set);
+    } });
+
+    if (file instanceof TFile && !simple && this.plugin.settings.elnShowFiles !== false) ctx.addChild(new FolderFiles(this.plugin, box.createDiv(), file));
 
     // actions
     const bar = box.createDiv({ cls: "ce-eln-bar" });
     const btn = (label: string, fn: (e: MouseEvent) => void | Promise<void>) => { const b = bar.createEl("button", { text: label }); b.onclick = (e) => { void fn(e); }; return b; };
-    btn("+ Reagent", (e) => {
+    if (!locked) btn("+ Reagent", (e) => {
       const m = new Menu();
       const add = (role: Role) => (c: ElnCompound) => save((x) => { x.reactants!.push({ ...c, role: role === "reactant" ? undefined : role, eq: role === "solvent" ? undefined : c.eq ?? 1 }); });
       m.addItem((i) => i.setTitle("Draw structure…").setIcon("hexagon").onClick(() => this.plugin.openEditor(null, (r) => add("reactant")({ name: "", smiles: r.smiles }), { title: "New reagent", saveLabel: "Add" })));
       m.addItem((i) => i.setTitle("From name or SMILES…").setIcon("search").onClick(() => this.addByName((c) => add("reactant")(c))));
-      m.addItem((i) => i.setTitle("From library / inventory…").setIcon("library").onClick(() => new CompoundPicker(this.plugin, (c) => add("reactant")({ name: c.name, ...(c.smiles ? { smiles: c.smiles } : {}), ...(c.cas ? { cas: c.cas } : {}), ...(c.lot ? { lot: c.lot } : {}) })).open()));
+      m.addItem((i) => i.setTitle("From library / inventory…").setIcon("library").onClick(() => new CompoundPicker(this.plugin, (c) => add("reactant")(toCompound(fromPicked(c)))).open()));
       m.addItem((i) => i.setTitle("Reagent / catalyst (above arrow)…").setIcon("flask-conical").onClick(() => this.addByName((c) => add("reagent")(c))));
-      m.addItem((i) => i.setTitle("Solvent…").setIcon("droplet").onClick(() => new PromptModal(this.plugin.app, "Solvent", "e.g. THF, 5 mL → name then edit volume", "", (v) => add("solvent")({ name: v })).open()));
+      m.addItem((i) => i.setTitle("Solvent…").setIcon("droplet").onClick(() => new PromptModal(this.plugin.app, "Solvent", "e.g. THF, 5 mL", "", (v) => add("solvent")(solventFrom(v))).open()));
       m.showAtMouseEvent(e);
     });
-    btn("+ Product", () => this.plugin.openEditor(null, (r) => save((x) => { x.products!.push({ name: "", smiles: r.smiles, eq: 1 }); }), { title: "New product", saveLabel: "Add" }));
-    btn("Edit scheme", () => editScheme());
-    this.labBookBar(box, el, ctx, d, calc);
+    if (!locked) btn("+ Product", () => this.plugin.openEditor(null, (r) => save((x) => { x.products!.push({ name: "", smiles: r.smiles, eq: 1 }); }), { title: "New product", saveLabel: "Add" }));
+    if (!locked) btn("Edit scheme", () => editScheme());
+    if (!locked && !simple && Platform.isDesktopApp) btn("Paste scheme", () => this.pasteScheme(d, save)).setAttribute("aria-label", "Paste a reaction or molecule copied in ChemDraw");
+    this.labBookBar(box, el, ctx, d, calc, simple);
+    if (simpleOn) {
+      const b = btn(simple ? "More…" : "Less", () => { if (simple) fullView.add(ctx.sourcePath); else fullView.delete(ctx.sourcePath); el.empty(); this.render(source, el, ctx); });
+      b.setAttribute("aria-label", simple ? "Show the procedure, files, calculators and all other tools" : "Back to the simple view");
+    }
+    if (simple) return;
+    void this.history(box.createDiv({ cls: "ce-eln-history" }), ctx.sourcePath);
     btn("Copy table", async () => {
       const lines = ["Role\tCompound\tSMILES\tMW\teq\tmmol\tmass (mg)\tvolume (mL)"];
       for (const r of calc.rows) lines.push([r.role, r.src.name ?? "", r.src.smiles ?? "", r.mw?.toFixed(2) ?? "", r.eq ?? "", r.mmol?.toFixed(3) ?? "", r.mass?.toFixed(2) ?? "", r.volume?.toFixed(3) ?? ""].join("\t"));
@@ -253,14 +371,45 @@ export class ElnRenderer {
       await navigator.clipboard.writeText(lines.join("\n"));
       new Notice("Table copied (paste into Excel)");
     });
+    btn("Share link", async () => { await navigator.clipboard.writeText(shareLink(d, calc)); new Notice("Link copied. The whole table, the conditions and the procedure are inside it: anyone who has the link can read them."); });
+    if (file instanceof TFile) btn("Duplicate", async () => { const f = await duplicateExperiment(this.plugin.app, file, this.plugin.settings.elnPrefix || "EXP"); await this.plugin.app.workspace.getLeaf(false).openFile(f); new Notice(`Created ${f.basename}`); });
   }
 
-  private labBookBar(box: HTMLElement, el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData, calc: ElnCalc) {
+  /** Optimisation history: the other experiments that made the same product from the same starting material. */
+  private async history(host: HTMLElement, path: string) {
+    let rows;
+    try { const s = await sharedSynthesis(this.plugin); rows = stepHistory(s.graph, s.exps, path); } catch { return; }
+    if (!rows.length) { host.remove(); return; }
+    const h = host.createDiv({ cls: "ce-eln-historyh" });
+    setIcon(h.createSpan({ cls: "ce-eln-historyicon" }), "refresh-cw");
+    h.createSpan({ text: `Optimisation history (same step, ${rows.length} attempts)` });
+    const t = host.createDiv({ cls: "ce-eln-tablewrap" }).createEl("table", { cls: "ce-eln-table ce-eln-histtable" });
+    const hr = t.createEl("thead").createEl("tr");
+    for (const x of ["Experiment", "Date", "Yield", "Scale", "Solvent", "Temp", "Time", "Status"]) hr.createEl("th", { text: x });
+    const tb = t.createEl("tbody");
+    for (const r of rows) {
+      const tr = tb.createEl("tr", { cls: r.current ? "is-current" : "" });
+      const a = tr.createEl("td").createEl("a", { cls: "internal-link", text: r.code + (r.current ? " (this)" : "") });
+      a.onclick = (e) => { e.preventDefault(); if (!r.current) void this.plugin.app.workspace.openLinkText(r.path, path); };
+      tr.createEl("td", { text: r.date || "–" });
+      const y = tr.createEl("td", { cls: "ce-eln-yield", text: r.yieldPct !== null ? `${r.yieldPct.toFixed(0)}%` : "–" });
+      if (r.yieldPct !== null) y.addClass(r.yieldPct >= 70 ? "ce-good" : r.yieldPct >= 30 ? "ce-mid" : "ce-bad");
+      tr.createEl("td", { text: r.scaleMmol !== null ? fmtMmol(r.scaleMmol) : "–" });
+      tr.createEl("td", { text: r.solvent || "–" });
+      tr.createEl("td", { text: r.temperature || "–" });
+      tr.createEl("td", { text: r.duration || "–" });
+      tr.createEl("td", { text: r.status || "–" });
+    }
+  }
+
+  private labBookBar(box: HTMLElement, el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData, calc: ElnCalc, simple = false) {
     const file = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return;
     const lc: ElnCtx = { plugin: this.plugin, file, data: d, calc };
     const bar = box.createDiv({ cls: "ce-eln-bar ce-eln-lb" });
+    const locked = isLocked(d), OPEN = ["TLC", "Photo", "Attach", "Analytics", "Conclusion", "Map", "Next step"];
     const b = (icon: string, text: string, fn: () => void | Promise<void>, title?: string) => {
+      if ((locked && !OPEN.includes(text)) || (simple && !["Step", "Photo", "TLC", "Attach"].includes(text))) return;
       const x = bar.createEl("button", { cls: "ce-eln-lbbtn", attr: { "aria-label": title ?? text } });
       setIcon(x.createSpan(), icon);
       x.createSpan({ text });
@@ -280,13 +429,14 @@ export class ElnRenderer {
     b("wrench", "Equipment", () => new EquipmentModal(lc).open());
     if (d.type === "electrochemistry" || d.charge_F !== undefined) b("zap", "Electrolysis", () => new ElectroModal(lc).open());
     b("flag", "Conclusion", () => new ConclusionModal(lc).open());
-    b("calculator", "Calculator", () => new CalcPicker(this.plugin.app, async (block) => { await this.plugin.app.vault.process(file, insertInSection(block.trimEnd(), "experimental")); }).open(), "Insert a lab calculator into this note");
+    b("calculator", "Calculator", () => new CalcPicker(this.plugin.app, (block) => { void this.plugin.app.vault.process(file, insertInSection(block.trimEnd(), "experimental")); }).open(), "Insert a lab calculator into this note");
     b("git-fork", "Map", () => this.plugin.openLab("synthesis", file.path), "Show this experiment in the synthesis map");
     b("arrow-right-circle", "Next step", () => this.nextStep(file, d, calc), "New experiment using this product as starting material");
     const st = bar.createEl("select", { cls: "dropdown ce-eln-stsel" });
     for (const v of STATUSES) st.createEl("option", { value: v, text: v });
     st.value = d.status ?? "Planned";
-    st.onchange = () => { d.status = st.value; if (st.value === "Running" && !d.started) d.started = new Date().toISOString().slice(0, 16).replace("T", " "); void this.save(el, ctx, d); };
+    st.disabled = locked;
+    st.onchange = () => { setStatus(d, st.value, whenNow(), this.plugin.settings.elnLockCompleted !== false); if (st.value === "Running" && !d.started) d.started = new Date().toISOString().slice(0, 16).replace("T", " "); void this.save(el, ctx, d); };
   }
 
   private nextStep(file: TFile, d: ElnData, calc: ElnCalc) {
@@ -299,14 +449,109 @@ export class ElnRenderer {
     });
   }
 
+  /** A reaction copied in ChemDraw fills the table; single molecules are added as reactants. */
+  private async pasteScheme(d: ElnData, save: (m: (d: ElnData) => void) => void) {
+    const { doc, formats } = await readClip(null);
+    if (!doc) { new Notice(`No structure on the clipboard. Copy the reaction in ChemDraw first. (Found: ${formats.join(", ") || "nothing"})`, 8000); return; }
+    if (!doc.arrows.length) {
+      const all = elnFromDoc(doc).reactants ?? [];
+      save((x) => { for (const r of all) x.reactants!.push({ name: "", smiles: r.smiles, eq: 1 }); });
+      new Notice(`Added ${all.length} structure${all.length === 1 ? "" : "s"} as reactants (no reaction arrow in the drawing)`);
+      return;
+    }
+    const filled = [...(d.reactants ?? []), ...(d.products ?? [])].some((c) => c.smiles);
+    if (filled && !(await askConfirm(this.plugin.app, "Replace the reaction in this table? Rows whose structure changes lose their name, CAS number and lot. Equivalents and amounts stay.", "Replace"))) return;
+    save((x) => {
+      const before = new Map([...(x.reactants ?? []), ...(x.products ?? [])].map((c) => [c, c.smiles] as const));
+      applySchemeToData(x, doc);
+      for (const [c, smiles] of before) if (smiles && c.smiles !== smiles) for (const k of ["name", "cas", "lot", "ghs", "density", "molarity", "purity"]) delete c[k];
+    });
+    new Notice("Reaction pasted");
+  }
+
+  /** Lock state, the button that changes it, and the experiment's change log. */
+  private lockBar(box: HTMLElement, d: ElnData, locked: boolean, write: (m: (d: ElnData) => void) => void, file: TFile | null) {
+    const done = locked || d.status === "Completed", changes = Array.isArray(d.changes) ? (d.changes as unknown[]).map(str) : [];
+    if (!done && !changes.length) return;
+    const bar = box.createDiv({ cls: "ce-eln-lock" });
+    setIcon(bar.createSpan({ cls: "ce-eln-lockicon" }), locked ? "lock" : "lock-open");
+    bar.createSpan({ text: locked ? "Locked. Analytical data can still be added." : "Not locked" });
+    if (changes.length) bar.createSpan({ cls: "ce-eln-lockinfo", text: `Last change: ${changes[changes.length - 1]}`, attr: { "aria-label": changes.join("\n") } });
+    if (file && this.plugin.settings.elnRecord !== false) bar.createEl("button", { text: "Final record…", attr: { "aria-label": "One PDF with everything, the originals inside and a checksum" } }).onclick = () => new RecordModal(this.plugin, file).open();
+    const b = bar.createEl("button", { text: locked ? "Unlock…" : "Lock" });
+    b.onclick = () => {
+      if (!locked) { write((x) => lock(x, whenNow())); return; }
+      new PromptModal(this.plugin.app, "Unlock this experiment", "Reason (kept in the note)", "", (v) => write((x) => unlock(x, whenNow(), v))).open();
+    };
+  }
+
+  /** Last table row: pick a role, type a name, CAS number or SMILES, choose a match or press Enter. */
+  private addRow(tb: HTMLElement, save: (m: (d: ElnData) => void) => void, path: string) {
+    const tr = tb.createEl("tr", { cls: "ce-eln-addrow" });
+    const again = addAgain && addAgain.path === path && addAgain.until > Date.now() ? addAgain : null;
+    addAgain = null;
+    const cell = tr.createEl("td", { attr: { colspan: 9 } }).createDiv({ cls: "ce-eln-add" });
+    const sel = cell.createEl("select", { cls: "dropdown", attr: { "aria-label": "Role of the new row" } });
+    for (const r of ["reactant", "reagent", "catalyst", "solvent"]) sel.createEl("option", { value: r, text: r[0].toUpperCase() + r.slice(1) });
+    sel.value = again?.role ?? "reactant";
+    const role = () => sel.value as Role;
+    const inp = cell.createEl("input", { type: "text", cls: "ce-eln-addinp" });
+    const hint = () => { inp.placeholder = role() === "solvent" ? "Add a solvent: type a name, e.g. THF, 5 mL" : "Add a row: type a name, CAS number or SMILES"; };
+    hint();
+    let busy = false;
+    const put = (c: ElnCompound) => { addAgain = { path, role: role(), until: Date.now() + 4000 }; save((x) => { x.reactants!.push(c); }); };
+    const ta = reagentTypeahead(this.plugin, inp, role, (r) => put(toCompound(r, role())));
+    sel.onchange = () => { hint(); inp.focus(); };
+    const typed = async () => {
+      const v = inp.value.trim();
+      if (!v || busy) return;
+      busy = true; inp.disabled = true; ta.close();
+      try {
+        const { name, volume } = role() === "solvent" ? splitVolume(v) : { name: v, volume: "" };
+        const known = exactReagent(await ta.list, name, role());
+        const c: ElnCompound = known ? toCompound(known, role()) : role() === "solvent" ? solventFrom(name) : { ...(await this.fromText(name)), eq: 1, ...(role() === "reactant" ? {} : { role: role() }) };
+        const ml = volume ? parseQty(volume, "volume") : null;
+        if (ml !== null) c.volume = ml;
+        put(c);
+      } finally { busy = false; inp.disabled = false; }
+    };
+    inp.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (ta.key(e)) return;
+      if (e.key === "Enter") { e.preventDefault(); void typed(); }
+      if (e.key === "Escape") { inp.value = ""; inp.blur(); }
+    });
+    if (again) window.setTimeout(() => { if (inp.isConnected) inp.focus({ preventScroll: true }); }, 60);
+  }
+
+  /** A compound from typed text: SMILES, CAS number or name. Looks names and numbers up online when that is allowed. */
+  private async fromText(v: string): Promise<ElnCompound> {
+    if (looksLikeSmiles(v)) { try { parseAny(v, "smiles"); return { name: "", smiles: v }; } catch { /* a name after all */ } }
+    if (!this.plugin.settings.nameLookup) return isCas(v) ? { name: v, cas: v } : { name: v };
+    return withNotice(`Looking up ${v}…`, async () => {
+      const smiles = await this.plugin.resolveName(v);
+      if (!smiles) { new Notice(`Could not find “${v}” online. Added by name only.`); return isCas(v) ? { name: v, cas: v } : { name: v }; }
+      const cas = isCas(v) ? v : await lookupCas({ smiles });
+      return { name: v, smiles, ...(cas ? { cas } : {}) };
+    });
+  }
+
   private addByName(onOk: (c: ElnCompound) => void) {
-    new PromptModal(this.plugin.app, "Add compound", "Name (e.g. benzaldehyde) or SMILES", "", async (v) => {
-      let smi: string | null = null;
-      try { parseAny(v, "smiles"); smi = v; } catch { /* not SMILES */ }
-      if (!smi && this.plugin.settings.nameLookup) { new Notice("Looking up " + v + "…"); smi = await this.plugin.resolveName(v); }
-      if (!smi) { new Notice(`Could not resolve “${v}” — added by name only`); onOk({ name: v }); return; }
-      onOk({ name: smi === v ? "" : v, smiles: smi });
-    }).open();
+    new PromptModal(this.plugin.app, "Add compound", "Name (e.g. benzaldehyde), CAS number or SMILES", "", async (v) => { onOk(await this.fromText(v)); }).open();
+  }
+
+  /** Molar mass: calculated from the structure unless a value is typed; an empty cell goes back to the structure. */
+  private mwCell(tr: HTMLElement, c: ElnCompound, mw: number | null, at: (x: ElnData) => ElnCompound, save: (m: (d: ElnData) => void) => void) {
+    const td = tr.createEl("td", { cls: "ce-eln-input", text: mw ? mw.toFixed(2) : "–" });
+    td.title = "Double-click to type a molar mass; leave it empty to use the structure";
+    this.editable(td, mw ? String(+mw.toFixed(3)) : "", "number", (v) => save((x) => { if (v === "" || +v <= 0) delete at(x).mw; else at(x).mw = +v; }));
+  }
+
+  private hazardItem(m: Menu, c: ElnCompound, at: (x: ElnData) => ElnCompound, save: (m: (d: ElnData) => void) => void) {
+    if (c.smiles || c.name) m.addItem((i) => i.setTitle("Find hazard symbols online").setIcon("alert-triangle").onClick(async () => {
+      const g = await withNotice("Looking up hazard symbols…", () => lookupGhs({ name: c.name, smiles: c.smiles }));
+      if (g) { save((x) => { at(x).ghs = g; }); new Notice("Hazard symbols from PubChem. The safety data sheet decides."); } else new Notice("No hazard symbols found. That does not mean it is harmless.");
+    }));
   }
 
   private thumbCell(tr: HTMLElement, smiles: string | undefined, onEdit: () => void) {
@@ -315,43 +560,62 @@ export class ElnRenderer {
       try { setSvg(td, this.plugin.svgFor(parseAny(String(smiles)), { maxHeight: 44, padding: 2 })); } catch { td.setText("?"); }
     } else td.setText("+");
     td.title = "Double-click to draw / edit";
-    td.addEventListener("dblclick", (e) => { e.preventDefault(); onEdit(); });
+    const host = this.plugin as ChemEditPlugin & { structureMenu?: (e: MouseEvent, smiles: string) => void };
+    if (smiles && host.structureMenu) td.addEventListener("contextmenu", (e) => host.structureMenu!(e, String(smiles)));
+    td.addEventListener("dblclick", (e) => { e.preventDefault(); if (td.closest(".ce-eln.is-locked")) lockedNotice(); else onEdit(); });
   }
 
-  private reagentRow(tb: HTMLElement, r: CalcRow, d: ElnData, save: (m: (d: ElnData) => void) => void) {
-    const tr = tb.createEl("tr", { cls: `ce-role-${r.role}` + (r.limiting ? " ce-limiting" : "") });
+  private reagentRow(tb: HTMLElement, r: CalcRow, d: ElnData, save: (m: (d: ElnData) => void) => void, refMmol: number | null = null, massUnit = "auto") {
+    const tr = tb.createEl("tr", { cls: `ce-role-${r.role}` + (r.limiting ? " ce-limiting" : ""), attr: { "data-src": `row${r.index}` } });
     const at = (x: ElnData) => x.reactants![r.index];
     this.thumbCell(tr, r.src.smiles, () => this.plugin.openEditor(r.src.smiles ?? null, (res) => save((x) => { at(x).smiles = res.smiles; delete at(x).mw; }), { title: "Edit structure" }));
     const nameTd = tr.createEl("td");
     const nm = nameTd.createDiv({ cls: "ce-eln-name", text: r.src.name || r.formula || "(unnamed)" });
-    this.editable(nm, r.src.name ?? "", "text", (v) => save((x) => { at(x).name = v; }));
-    const tags = nameTd.createDiv({ cls: "ce-eln-formula" });
-    tags.setText([r.limiting ? "limiting" : r.role !== "reactant" ? r.role : "", r.src.name && r.formula ? r.formula : ""].filter(Boolean).join(" · "));
-    tr.createEl("td", { text: r.mw ? r.mw.toFixed(2) : "–" });
-    const numEdit = (cell: HTMLElement, key: keyof ElnCompound, shown: string, raw: unknown) => {
-      cell.setText(shown);
-      this.editable(cell, str(raw), "number", (v) => save((x) => {
+    this.editable(nm, r.src.name ?? "", "text", (v) => save((x) => { at(x).name = v; }), (inp, done) => reagentTypeahead(this.plugin, inp, () => r.role, (p) => {
+      done();
+      save((x) => {
+        // the row becomes the picked compound; amounts and role stay
         const c = at(x);
-        if (v === "") delete c[key as string]; else c[key as string] = +v;
+        for (const k of ["smiles", "cas", "lot", "mw", "density", "molarity", "purity"]) delete c[k];
+        const { eq: _eq, role: _role, ...rest } = toCompound(p, r.role);
+        Object.assign(c, rest);
+      });
+    }));
+    hazards(nameTd, r.src);
+    const tags = nameTd.createDiv({ cls: "ce-eln-formula" });
+    tags.setText([r.limiting ? "limiting" : r.role !== "reactant" ? r.role : "", r.src.name && r.formula ? r.formula : "", r.src.cas ? "CAS " + str(r.src.cas) : ""].filter(Boolean).join(" · "));
+    this.mwCell(tr, r.src, r.mw, at, save);
+    const setNum = (key: string, v: number | null) => save((x) => {
+        const c = at(x);
+        if (v === null) delete c[key]; else c[key] = v;
         // a measured amount on the limiting reagent defines the scale; clear conflicting inputs
-        if (["mass", "volume", "mmol"].includes(key as string) && v !== "") {
+        if (r.role !== "solvent" && ["mass", "volume", "mmol"].includes(key) && v !== null) {
           for (const o of ["mass", "volume", "mmol"]) if (o !== key) delete c[o];
           if (!r.limiting) { for (const rr of x.reactants!) delete rr.is_limiting; c.is_limiting = true; }
         }
-      }));
-      cell.addClass("ce-eln-input");
-    };
+    });
     if (r.role === "solvent") {
       tr.createEl("td", { text: "" }); tr.createEl("td", { text: "" }); tr.createEl("td", { text: "" });
-      const v = tr.createEl("td"); numEdit(v, "volume", r.volume !== null ? fmtVol(r.volume) : "—", r.src.volume);
+      this.qtyCell(tr.createEl("td"), "volume", r.volume, r.volume !== null ? fmtVol(r.volume) : "—", "auto", (v) => setNum("volume", v));
       tr.createEl("td", { text: "" });
     } else {
-      const eqTd = tr.createEl("td"); numEdit(eqTd, "eq", fmtEq(r), r.src.eq ?? 1);
-      tr.createEl("td", { text: fmtMmol(r.mmol) });
-      const mTd = tr.createEl("td"); numEdit(mTd, "mass", fmtMass(r.mass), r.src.mass ?? (r.mass !== null ? +r.mass.toFixed(2) : ""));
-      const vTd = tr.createEl("td"); numEdit(vTd, "volume", r.volume !== null ? fmtVol(r.volume) : "–", r.src.volume ?? (r.volume !== null ? +r.volume.toFixed(3) : ""));
+      this.editable(tr.createEl("td", { cls: "ce-eln-input", text: fmtEq(r) }), str(r.src.eq ?? 1), "number", (v) => setNum("eq", v === "" ? null : +v));
+      // n (mmol): on the limiting reagent it sets the scale; on another reagent it sets its equivalents
+      const nTd = tr.createEl("td");
+      nTd.title = r.limiting || refMmol === null ? "Double-click: amount in mmol (sets the scale)" : "Double-click: amount in mmol (sets the equivalents)";
+      this.qtyCell(nTd, "amount", r.mmol, fmtMmol(r.mmol), "auto", (n) => save((x) => {
+        const c = at(x);
+        if (n === null) { delete c.mmol; return; }
+        if (!r.limiting && refMmol) { c.eq = +(n / refMmol).toFixed(3); delete c.mmol; return; }
+        c.mmol = n;
+        for (const o of ["mass", "volume"]) delete c[o];
+        if (!r.limiting) { for (const rr of x.reactants!) delete rr.is_limiting; c.is_limiting = true; }
+      }));
+      this.qtyCell(tr.createEl("td"), "mass", r.mass, massText(r.mass, massUnit), massUnit, (v) => setNum("mass", v));
+      this.qtyCell(tr.createEl("td"), "volume", r.volume, r.volume !== null ? fmtVol(r.volume) : "–", "auto", (v) => setNum("volume", v));
       const dc = tr.createEl("td");
-      dc.setText(r.src.molarity ? `${r.src.molarity} M` : r.src.density ? `${r.src.density} g/mL` : "–");
+      const pur = Number(r.src.purity);
+      dc.setText([r.src.molarity ? `${r.src.molarity} M` : r.src.density ? `${r.src.density} g/mL` : "", pur > 0 && pur < 100 ? `${pur}%` : ""].filter(Boolean).join(" · ") || "–");
       dc.addClass("ce-eln-input");
       dc.title = "Double-click: density (g/mL) — or type e.g. '2.5 M' for a solution";
       this.editable(dc, r.src.molarity ? `${r.src.molarity} M` : String(r.src.density ?? ""), "text", (v) => save((x) => {
@@ -364,6 +628,7 @@ export class ElnRenderer {
       }));
     }
     const act = tr.createEl("td", { cls: "ce-eln-act" });
+    if (isLocked(d)) return;
     const mb = act.createEl("button", { cls: "clickable-icon", text: "⋯" });
     mb.onclick = (e) => {
       const m = new Menu();
@@ -372,37 +637,58 @@ export class ElnRenderer {
         if (role !== r.role) m.addItem((i) => i.setTitle(`Mark as ${role}`).onClick(() => save((x) => { if (role === "reactant") delete at(x).role; else at(x).role = role; })));
       }
       m.addItem((i) => i.setTitle("Purity (%)…").onClick(() => new PromptModal(this.plugin.app, "Purity (%)", "e.g. 97", String(r.src.purity ?? ""), (v) => save((x) => { at(x).purity = parseFloat(v); })).open()));
+      if (this.plugin.settings.nameLookup && !r.src.smiles && r.src.name) m.addItem((i) => i.setTitle("Find structure online").setIcon("search").onClick(async () => {
+        const s = await withNotice(`Looking up ${str(r.src.name)}…`, () => this.plugin.resolveName(str(r.src.cas) || str(r.src.name)));
+        if (s) save((x) => { at(x).smiles = s; delete at(x).mw; }); else new Notice("Not found");
+      }));
+      if (this.plugin.settings.nameLookup && !r.src.cas && (r.src.smiles || r.src.name)) m.addItem((i) => i.setTitle("Find CAS number online").setIcon("search").onClick(async () => {
+        const cas = await withNotice("Looking up the CAS number…", () => lookupCas({ name: r.src.name, smiles: r.src.smiles }));
+        if (cas) { save((x) => { at(x).cas = cas; }); new Notice(`CAS ${cas} (PubChem). Please check it against the bottle.`); } else new Notice("No CAS number found");
+      }));
+      if (this.plugin.settings.nameLookup) this.hazardItem(m, r.src, at, save);
       m.addItem((i) => i.setTitle("Edit structure").setIcon("pencil").onClick(() => this.plugin.openEditor(r.src.smiles ?? null, (res) => save((x) => { at(x).smiles = res.smiles; delete at(x).mw; }))));
       m.addItem((i) => i.setTitle("Remove").setIcon("trash").onClick(() => save((x) => { x.reactants!.splice(r.index, 1); })));
       m.showAtMouseEvent(e);
     };
   }
 
-  /** Double-click (or tap on mobile) to edit a value in place. */
-  private editable(cell: HTMLElement, raw: string, type: "text" | "number", commit: (v: string) => void) {
+  /** An amount: shows its unit, and a new number means that unit unless another one is typed ("2.5 g"). */
+  private qtyCell(cell: HTMLElement, kind: QtyKind, value: number | null, shown: string, chosen: string, commit: (v: number | null) => void) {
+    const unit = unitFor(value, kind, chosen);
+    cell.setText(shown);
+    cell.addClass("ce-eln-input");
+    if (!cell.title) cell.title = `Double-click to edit. A number alone is in ${unit}; you can also type a unit.`;
+    this.editable(cell, editQty(value, kind, unit), (v) => parseQty(v, kind, unit) !== null, (v) => commit(v === "" ? null : parseQty(v, kind, unit)));
+  }
+
+  /** Double-click (or tap on mobile) to edit a value in place. `type` may be a check for the typed text. */
+  private editable(cell: HTMLElement, raw: string, type: "text" | "number" | ((v: string) => boolean), commit: (v: string) => void, suggest?: (inp: HTMLInputElement, done: () => void) => { key(e: KeyboardEvent): boolean; close(): void }) {
     cell.addClass("ce-eln-editable");
     const start = (e: Event) => {
       e.preventDefault(); e.stopPropagation();
       if (cell.querySelector("input")) return;
+      if (cell.closest(".ce-eln.is-locked")) { lockedNotice(); return; }
       const old = Array.from(cell.childNodes);
       cell.empty();
       const inp = cell.createEl("input", { type: "text", value: raw });
       inp.inputMode = type === "number" ? "decimal" : "text";
-      inp.className = "ce-eln-cellinput";
+      inp.className = "ce-eln-cellinput" + (suggest ? " is-wide" : "");
       inp.focus(); inp.select();
       let done = false;
       const finish = (ok: boolean) => {
         if (done) return; done = true;
-        const v = inp.value.trim().replace(",", ".");
+        ta?.close();
+        const v = type === "number" ? inp.value.trim().replace(",", ".") : inp.value.trim();
         if (!ok || v === raw) { cell.empty(); cell.append(...old); return; }
-        if (type === "number" && v !== "" && !isFinite(+v)) { cell.empty(); cell.append(...old); new Notice("Please enter a number"); return; }
+        if (v !== "" && (type === "number" ? !isFinite(+v) : typeof type === "function" && !type(v))) { cell.empty(); cell.append(...old); new Notice(type === "number" ? "Please enter a number" : "Please enter a number, with or without a unit (e.g. 2.5 g)"); return; }
         commit(v);
       };
-      inp.addEventListener("keydown", (ev) => { ev.stopPropagation(); if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); });
+      const ta = suggest?.(inp, () => { done = true; });
+      inp.addEventListener("keydown", (ev) => { ev.stopPropagation(); if (ta?.key(ev)) return; if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); });
       inp.addEventListener("blur", () => finish(true));
     };
     cell.addEventListener("dblclick", start);
-    cell.addEventListener("click", (e) => { if ((document.body.classList.contains("is-mobile"))) start(e); });
+    cell.addEventListener("click", (e) => { if ((activeDocument.body.classList.contains("is-mobile"))) start(e); });
   }
 
   // ------------------------------------------------------------------ index block
@@ -444,13 +730,22 @@ export class ElnRenderer {
   }
 }
 
-export type TemplateKind = "classic" | "electro" | "legacy";
+const massText = (mg: number | null, unit: string) => (unit === "auto" ? fmtMass(mg) : showMass(mg, unit));
+const fromPicked = (c: PickedCompound): Reagent => ({ name: c.name, src: c.src === "Inventory" ? "Inventory" : "Library", smiles: c.smiles || undefined, cas: c.cas, lot: c.lot, mw: c.mw });
+/** "THF, 5 mL" → a solvent row */
+function solventFrom(text: string): ElnCompound {
+  const { name, volume } = splitVolume(text), ml = volume ? parseQty(volume, "volume") : null;
+  return { name, role: "solvent", ...(ml !== null ? { volume: ml } : {}) };
+}
+
+export type TemplateKind = "simple" | "classic" | "electro" | "legacy";
 
 export function experimentTemplate(code: string, date: string, data: ElnData, sections: string[], kind: TemplateKind = "classic"): string {
   const prod = data.products?.find((p) => p.smiles);
   const charact = prod?.smiles ? characterizationTemplate(String(prod.smiles)) : sections.map((s) => `- **${s}:** `).join("\n");
   const block = "```eln\n" + elnYaml({ code, date, status: "Planned", ...(kind === "electro" ? { type: "electrochemistry", charge_F: 2.0, current_mA: 5, electrolyte: "nBu₄NBF₄", electrolyte_M: 0.05, anode: "graphite", cathode: "graphite" } : {}), ...data }).replace(/\n$/, "") + "\n```";
   const fm = `---\ntags: [experiment]\ndate: ${date}\nproject: ${data.project ?? ""}\nstatus: Planned\n---\n\n`;
+  if (kind === "simple") return `${fm}${block}\n\n## Procedure\n1. \n\n## Analytical Data\n${charact}\n\n## Conclusion\n\n`;
   if (kind === "legacy") return `${fm}${block}\n\n## Aim\n\n\n## Procedure\n1.\n\n## Observations\n\n\n## TLC / Work-up\n\n\n## Characterization\n${charact}\n\n## Conclusion\n\n`;
   const hz = suggestHazards({ code, ...data });
   const risks = hz.length ? hz.map((h) => "- " + h.text).join("\n") : "- ";
@@ -506,6 +801,13 @@ export async function createExperimentFile(app: App, folder: string, code: strin
   const pre = dir === "/" ? "" : dir + "/";
   if (dir !== "/" && !app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir).catch(() => {});
   const safe = code.replace(/[\\/:*?"<>|]/g, "-");
+  // a folder with this code that has no note yet holds pictures and files that came first: the note goes into it
+  const early = app.vault.getAbstractFileByPath(normalizePath(pre + safe));
+  if (early instanceof TFolder && !app.vault.getAbstractFileByPath(normalizePath(`${pre}${safe}/${safe}.md`)) && !app.vault.getAbstractFileByPath(normalizePath(`${pre}${safe}.md`))) {
+    const waits = `Photos ${safe}`;
+    if (app.vault.getAbstractFileByPath(normalizePath(`${pre}${safe}/${waits}.md`))) content = insertInSection(`![[${waits}]]`, "experimental")(content);
+    return app.vault.create(normalizePath(`${pre}${safe}/${safe}.md`), content);
+  }
   const at = (name: string) => normalizePath(asFolder ? `${pre}${name}/${name}.md` : `${pre}${name}.md`);
   let name = safe, n = 1;
   while (app.vault.getAbstractFileByPath(at(name)) || (asFolder && app.vault.getAbstractFileByPath(normalizePath(pre + name)))) name = `${safe}-${n++}`;
@@ -545,12 +847,13 @@ export async function moveExperimentsToFolders(app: App, folder: string): Promis
 export function nextExperimentCode(app: App, folder: string, prefix: string): string {
   const re = new RegExp(`^${prefix.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}-?(\\d+)`);
   let max = 0;
+  const names: string[] = [];
   for (const f of app.vault.getMarkdownFiles()) {
     if (folder && !f.path.startsWith(folder + "/")) continue;
     const m = re.exec(f.basename);
-    if (m) max = Math.max(max, parseInt(m[1]));
+    if (m) { max = Math.max(max, parseInt(m[1])); names.push(f.basename); }
   }
-  return `${prefix}-${String(max + 1).padStart(3, "0")}`;
+  return formatCode(max + 1, prefix, names);
 }
 
 /** ELN data skeleton from a reaction drawn in the editor. */
@@ -596,8 +899,8 @@ function withEln(b: NonNullable<ReturnType<typeof findEln>>, d: ElnData, after: 
   return out.join(b.eol);
 }
 
-/** Change the first ```eln block of a note in place (and keep the front-matter status in step). */
-export async function updateElnInFile(app: App, file: TFile, mut: (d: ElnData) => void): Promise<boolean> {
+/** Change the first ```eln block of a note in place (and keep the front-matter status in step). A locked experiment is left alone. */
+export async function updateElnInFile(app: App, file: TFile, mut: (d: ElnData) => void, lockCompleted = false): Promise<boolean> {
   let ok = false, status: string | undefined;
   await app.vault.process(file, (txt) => {
     const b = findEln(txt);
@@ -606,13 +909,50 @@ export async function updateElnInFile(app: App, file: TFile, mut: (d: ElnData) =
     try { d = parseElnYaml(b.body); } catch { return txt; }
     // refuse to write back something that does not look like an ELN block (protects hand-written notes)
     if (!d.reactants && !d.products && !d.code) return txt;
-    mut(d);
+    if (isLocked(d)) { lockedNotice(); return txt; }
+    const was = d.status;
+    withRefs(d, mut);
+    if (d.status && d.status !== was) { const s = d.status; d.status = was; setStatus(d, s, whenNow(), lockCompleted); }
     status = d.status;
     ok = true;
     return withEln(b, d);
   });
   if (ok && status) await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { if (fm.status !== undefined || fm.tags !== undefined) fm.status = status; });
   return ok;
+}
+
+/** Add to the change log of an experiment, also of a locked one. Only the lock and the log can change here. */
+export async function noteInLog(app: App, file: TFile, mut: (d: ElnData) => void): Promise<boolean> {
+  let ok = false;
+  await app.vault.process(file, (txt) => {
+    const b = findEln(txt);
+    if (!b) return txt;
+    let d: ElnData;
+    try { d = parseElnYaml(b.body); } catch { return txt; }
+    const x: ElnData = { locked: d.locked, changes: d.changes };
+    mut(x);
+    if (x.locked === undefined) delete d.locked; else d.locked = x.locked;
+    d.changes = x.changes; ok = true;
+    return withEln(b, d);
+  });
+  return ok;
+}
+
+/** Draw the open notes again, in reading view and live preview. */
+export function redrawNotes(app: App) {
+  for (const leaf of app.workspace.getLeavesOfType("markdown")) {
+    const l = leaf as unknown as { rebuildView?: () => void; view: { getMode?: () => string; previewMode?: { rerender?: (full: boolean) => void } } };
+    if (l.view.getMode?.() === "source" && l.rebuildView) l.rebuildView(); else l.view.previewMode?.rerender?.(true);
+  }
+}
+
+/** Quick test for menus and commands, without reading the file. */
+export function hasExperiment(app: App, file: TFile): boolean {
+  return !!app.metadataCache.getFileCache(file)?.sections?.some((x) => x.type === "code");
+}
+export function toggleLock(app: App, file: TFile, locked: boolean) {
+  if (!locked) { void noteInLog(app, file, (d) => lock(d, whenNow())).then(() => { new Notice("Locked"); }); return; }
+  new PromptModal(app, "Unlock this experiment", "Reason (kept in the note)", "", async (v) => { await noteInLog(app, file, (d) => unlock(d, whenNow(), v)); new Notice("Unlocked"); }).open();
 }
 
 /** Repeat an experiment: same note with a new code, status Planned, results cleared. */
@@ -628,7 +968,7 @@ export async function duplicateExperiment(app: App, file: TFile, prefix: string)
   if (b && d0) {
     const d: ElnData = JSON.parse(JSON.stringify(d0)) as ElnData;
     d.code = code; d.date = date; d.status = "Planned";
-    delete d.started; delete d.finished;
+    delete d.started; delete d.finished; delete d.locked; delete d.changes;
     for (const p of d.products ?? []) { delete p.mass_isolated; delete p.mmol_isolated; delete p.yield; }
     out = withEln(b, d, ["", `> Repeat of [[${file.basename}]]`]);
   }

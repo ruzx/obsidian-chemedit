@@ -68,7 +68,7 @@ export function rasterizeSvg(svg: string, scale: number): Promise<Blob> {
         const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
         const img = new Image();
         img.onload = () => {
-            const c = document.createElement('canvas');
+            const c = createEl('canvas');
             c.width = Math.round(w * scale); c.height = Math.round(h * scale);
             const g = c.getContext('2d'); if (!g) { URL.revokeObjectURL(url); reject(new Error('no canvas')); return; }
             g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
@@ -287,7 +287,7 @@ export class Mol3DModal extends Modal {
     }
 
     private async copyPng() {
-        const c = document.createElement('canvas');
+        const c = createEl('canvas');
         c.width = 1600; c.height = 1200;
         this.draw(c, true);
         c.toBlob(async (b) => {

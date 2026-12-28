@@ -23,7 +23,7 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
 
     let toolsContainer = container.querySelector('.chemedit-canvas-tools') as HTMLElement;
     if (!toolsContainer) {
-        toolsContainer = document.createElement('div');
+        toolsContainer = createDiv();
         toolsContainer.className = 'chemedit-canvas-tools';
         
         // POSITIONING: Top Left, perfectly clear of native Canvas tools
@@ -44,7 +44,7 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
         canvasUI.appendChild(toolsContainer);
 
         const createBtn = (iconName: string, title: string, isMain: boolean, onClick: () => void) => {
-            const btn = document.createElement('button');
+            const btn = createEl('button');
             btn.title = title;
             setIcon(btn, iconName);
             

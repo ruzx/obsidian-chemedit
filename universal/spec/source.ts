@@ -108,7 +108,7 @@ export class DiskSource implements FileSource {
     constructor(private api: DiskApi, private parent: string, readonly name: string) {}
     private async bytes(p: string) { return this.api.read(this.parent, normalizePath(p)); }
     async read(p: string) { return new TextDecoder().decode(await this.bytes(p)); }
-    async readBinary(p: string) { const b = await this.bytes(p); return b.slice().buffer as ArrayBuffer; }
+    async readBinary(p: string) { const b = await this.bytes(p); return b.slice().buffer; }
     async exists(p: string) {
         const n = normalizePath(p); if (!n) return true;
         const parent = dirName(n);
@@ -141,7 +141,7 @@ export class AbsoluteSource implements FileSource {
         const d = /^([A-Za-z]:)\/?(.*)$/.exec(p); if (d) return [d[1] + '/', d[2]];
         throw new Error('Not a full path: ' + p);
     }
-    async readBinary(p: string) { const b = await this.api.read(...this.at(p)); return b.slice().buffer as ArrayBuffer; }
+    async readBinary(p: string) { const b = await this.api.read(...this.at(p)); return b.slice().buffer; }
     async read(p: string) { return new TextDecoder().decode(await this.readBinary(p)); }
     async list(p: string) {
         const rows = await this.api.list(...this.at(p)); const base = p.replace(/\/$/, '');

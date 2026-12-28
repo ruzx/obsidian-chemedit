@@ -1,7 +1,9 @@
 // Supporting Information (SI) draft from experiment notes: one entry per product with the procedure from the lab
 // book, the isolated amount and yield, and the characterisation data in ACS style. Plain Markdown, so it can be a
 // note (Obsidian / ChemEdit) and be copied into Word. Shared by the Obsidian plugin and the desktop app.
-import { calculateEln, characterizationTemplate, type ElnData } from "./eln";
+import { calculateEln, characterizationTemplate, type ElnCalc, type ElnData } from "./eln";
+import { draft, plain, productSentence, resolve } from "./procedure";
+import { str } from "./util";
 
 export interface SiExperiment { code: string; data: ElnData; body: string }
 export interface SiOptions { title?: string; author?: string; date?: string }
@@ -59,6 +61,19 @@ function dataLines(text: string): string[] {
   return out;
 }
 
+const WORKUP = /\b(extract|chromatograph|filter|filtrat|crystalli|concentrat|evaporat|purif|removed under|quench)/i;
+/** Procedure of one experiment: the one kept with the table, else the lab book, else a draft from the table. */
+function procedureOf(e: SiExperiment, calc: ElnCalc): { text: string; product: boolean } {
+  const work = procedureProse(sectionText(e.body, /work-?up|purification/i));
+  const saved = str(e.data.procedure).trim(), notes = saved ? "" : procedureProse(sectionText(e.body, /experimental|procedure/i));
+  if (notes) return { text: [notes, work].filter(Boolean).join(" "), product: false };
+  const t = saved || (calc.refMmol !== null ? draft(e.data, calc) : "");
+  if (!t) return { text: work, product: false };
+  const at = productSentence(t, calc), show = (s: string) => plain(resolve(s, e.data, calc)).trim();
+  const before = show(at < 0 ? t : t.slice(0, at)), add = work && !WORKUP.test(before) ? work : "";
+  return { text: [before, add, at < 0 ? "" : show(t.slice(at))].filter(Boolean).join(" "), product: at >= 0 };
+}
+
 const fmt = (v: number | null, d: number) => (v === null || !isFinite(v) ? "" : v.toFixed(d));
 
 /** The SI draft as Markdown. Products without a structure or amount are still listed, with gaps marked [ ]. */
@@ -80,12 +95,10 @@ export function buildSupportingInfo(exps: SiExperiment[], opts: SiOptions = {}):
       const block: string[] = [];
       block.push(`### ${name} (${e.code})`, "");
       if (p.src.smiles) block.push("```smiles", String(p.src.smiles), "```", "");
-      const proc = procedureProse(sectionText(e.body, /experimental|procedure/i));
-      const work = procedureProse(sectionText(e.body, /work-?up|purification/i));
-      const text = [proc, work].filter(Boolean).join(" ");
+      const { text, product } = procedureOf(e, calc);
       block.push(text || "[ ] Procedure.", "");
       const amount = [p.isoMass !== null ? `${fmt(p.isoMass, 1)} mg` : "", p.isoMmol !== null ? `${fmt(p.isoMmol, 3)} mmol` : "", p.yieldPct !== null ? `${fmt(p.yieldPct, 0)}%` : ""].filter(Boolean).join(", ");
-      block.push(`${name} was obtained as [ ] (${amount || "[ ] mg, [ ] mmol, [ ]%"}).`, "");
+      if (!product) block.push(`${name} was obtained as [ ] (${amount || "[ ] mg, [ ] mmol, [ ]%"}).`, "");
       const analytical = sectionText(e.body, /analytical|characteri/i);
       let data = dataLines(analytical);
       if (!data.length && p.src.smiles) data = characterizationTemplate(String(p.src.smiles)).split("\n").filter(Boolean).map((l) => l + " [ ]");

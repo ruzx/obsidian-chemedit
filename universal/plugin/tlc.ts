@@ -2,13 +2,12 @@
 // baseline/front + spot detection → Rf, lane labels, solvent system & stain chips →
 // annotated PNG + template-formatted line inserted into the experiment note.
 
-import { mediaFolderFor } from "./eln";
 import { Modal, Notice } from "obsidian";
 import { Img, Pt, Spot, detectPlate, warp, warpSize, contrastMap, detectLines, detectSpots, clusterLanes, rfValue } from "../tlc/image";
 import { errMsg } from "../chem/util";
 import {
   ElnCtx, SectionKey, chips, label, solventPicker, systemText, STAINS, DEFAULT_SYSTEM, SolventSystem,
-  pickImage, loadImage, saveBinary, insertIntoNote, fileStamp, nowHM,
+  pictureFolder, pickImage, loadImage, saveBinary, insertIntoNote, fileStamp, nowHM,
 } from "./labbook";
 
 type Step = "photo" | "crop" | "analyse" | "finish";
@@ -43,7 +42,7 @@ export class TlcModal extends Modal {
   private note = "";
   private stage!: HTMLElement;
 
-  constructor(private ctx: ElnCtx, section?: SectionKey) {
+  constructor(private ctx: ElnCtx, section?: SectionKey, private photo?: Blob) {
     super(ctx.plugin.app);
     this.sys = { ...(ctx.plugin.settings.lastSystem ?? DEFAULT_SYSTEM) };
     if (section) this.section = section;
@@ -55,6 +54,7 @@ export class TlcModal extends Modal {
     this.titleEl.setText("TLC");
     this.stage = this.contentEl.createDiv();
     this.draw();
+    if (this.photo) void this.use(this.photo);
   }
   onClose() { this.contentEl.empty(); }
 
@@ -81,23 +81,26 @@ export class TlcModal extends Modal {
     const row = s.createDiv({ cls: "ce-lb-buttons" });
     const go = async (cap: boolean) => {
       const f = await pickImage(cap);
-      if (!f) return;
-      try {
-        const im = await loadImage(f);
-        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
-        const c = createEl("canvas");
-        c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-        c.getContext("2d")!.drawImage(im, 0, 0, c.width, c.height);
-        this.src = c;
-        const q = detectPlate(imgFromCanvas(c));
-        this.quad = q ?? this.fullQuad();
-        if (!q) new Notice("Plate not found automatically — drag the corners");
-        this.step = "crop";
-        this.draw();
-      } catch (e) { new Notice("Could not read image: " + errMsg(e)); }
+      if (f) await this.use(f);
     };
     row.createEl("button", { text: "📷 Take photo", cls: "mod-cta" }).onclick = () => go(true);
     row.createEl("button", { text: "🖼 Choose image" }).onclick = () => go(false);
+  }
+
+  private async use(f: Blob) {
+    try {
+      const im = await loadImage(f);
+      const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = createEl("canvas");
+      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext("2d")!.drawImage(im, 0, 0, c.width, c.height);
+      this.src = c;
+      const q = detectPlate(imgFromCanvas(c));
+      this.quad = q ?? this.fullQuad();
+      if (!q) new Notice("Plate not found automatically — drag the corners");
+      this.step = "crop";
+      this.draw();
+    } catch (e) { new Notice("Could not read image: " + errMsg(e)); }
   }
 
   private fullQuad(): Pt[] {
@@ -323,7 +326,7 @@ export class TlcModal extends Modal {
     this.paintPlate(c.getContext("2d")!, c.width, c.height, false);
     const blob: Blob = await new Promise((ok, err) => c.toBlob((b) => (b ? ok(b) : err(new Error("encode"))), "image/png"));
     const code = (this.ctx.data.code || this.ctx.file.basename).replace(/[\\/:*?"<>|\s]/g, "_");
-    const f = await saveBinary(this.app, mediaFolderFor(this.ctx.file, this.ctx.plugin.settings.elnMediaFolder), `TLC_${code}_${fileStamp()}.png`, blob);
+    const f = await saveBinary(this.app, pictureFolder(this.ctx), `TLC_${code}_${fileStamp()}.png`, blob);
     await this.ctx.plugin.saveSettings();
     await insertIntoNote(this.app, this.ctx.file, `${this.text()}\n   ![[${f.name}|180]]`, this.section, { numbered: this.section === "experimental", date: true });
     this.close();

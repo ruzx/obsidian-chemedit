@@ -11,6 +11,9 @@ import { setJournalStyle } from "./chem/journals";
 import { contractAbbreviations } from "./chem/abbrev";
 import { resolveName as opsinName } from "./plugin/names";
 import type { ChemDoc } from "./chem/model";
+import type { Reagent } from "./chem/reagents";
+import { getCompoundLibrary } from "../SharedEln";
+import { showChemicalContextMenu } from "../SharedContextMenu";
 import type { ElnData } from "./chem/eln";
 import type UniPlugin from "./plugin/main";
 import type { EditorResult, EditorModalOptions } from "./plugin/main";
@@ -18,12 +21,12 @@ import { PromptModal, experimentTemplate, createExperimentFile, nextExperimentCo
 import { isoDate, fileStamp } from "./plugin/dates";
 
 /** Universal setting name → Ketcher setting name (same meaning, different key). */
-const ALIAS: Record<string, string> = { elnFolder: "elnDirectory", elnMediaFolder: "mediaSavePath", journalStyle: "drawingStyle" };
+const ALIAS: Record<string, string> = { elnFolder: "elnDirectory", elnMediaFolder: "mediaSavePath", journalStyle: "drawingStyle", nameLookup: "onlineLookup" };
 
 /** Defaults for Universal settings that the Ketcher plugin has never had. */
 export const UNI_DEFAULTS = {
   bondLength: 22, colorAtoms: true, maxWidth: 640, maxHeight: 420, photoMaxPx: 1600,
-  elnTemplate: "classic", userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, charMetrics: "hnmr, cnmr, hrms, ir, mp",
+  elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", stockLists: true, chemPaste: "auto", charMetrics: "hnmr, cnmr, hrms, ir, mp",
   plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 } as const;
 
@@ -106,6 +109,10 @@ export function createUniHost(plugin: ChemEditPlugin): UniPlugin {
     },
 
     resolveName: (n: string) => opsinName(n),
+    /** right-click on a structure in the ELN table */
+    structureMenu: (e: MouseEvent, smiles: string) => showChemicalContextMenu(plugin, e, smiles),
+    /** the "Compound library file" of the settings, suggested while typing a reagent */
+    extraReagents: async (): Promise<Reagent[]> => (await getCompoundLibrary(plugin)).map((c) => ({ name: c.name, smiles: c.smiles, src: "Library" as const, extra: "library file" })),
 
     newExperiment(folder?: string, data: ElnData = { reactants: [], products: [] }) {
       const dir = folder ?? (host.settings.elnFolder as string);
@@ -121,7 +128,7 @@ export function createUniHost(plugin: ChemEditPlugin): UniPlugin {
       const dir = folder ?? (host.settings.elnFolder as string);
       const c = code ?? nextExperimentCode(plugin.app, dir, plugin.settings.elnPrefix || "EXP");
       const sections = (plugin.settings.elnSections || "").split(",").map((x) => x.trim()).filter(Boolean);
-      return createExperimentFile(plugin.app, dir, c, experimentTemplate(c, isoDate(), data, sections, host.settings.elnTemplate as "classic"));
+      return createExperimentFile(plugin.app, dir, c, experimentTemplate(c, isoDate(), data, sections, host.settings.elnSimple ? "simple" : host.settings.elnTemplate));
     },
 
     openLab: (page?: string, focus?: string) => plugin.openLab((page ?? "overview") as never, focus),

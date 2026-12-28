@@ -301,3 +301,24 @@ export function contextFor(g: SynthGraph, path: string): RunContext | null {
     variants: step.runs.filter((r) => r.path !== path).sort((a, b) => y(b) - y(a) || b.date.localeCompare(a.date)),
   };
 }
+
+/** One row of an experiment's optimisation history: every attempt at the same step, this one included. */
+export interface HistoryRow { path: string; code: string; date: string; status: string; yieldPct: number | null; scaleMmol: number | null; solvent: string; temperature: string; duration: string; current: boolean }
+
+/** The attempts at the same step as `path` (same starting material → same product), best yield first.
+ *  Empty when the experiment is not on the route or nothing else made the same product from the same material. */
+export function stepHistory(g: SynthGraph, exps: ExpInput[], path: string): HistoryRow[] {
+  const c = contextFor(g, path);
+  if (!c || !c.variants.length) return [];
+  const byPath = new Map(exps.map((e) => [e.path, e]));
+  const rows = [c.run, ...c.variants].map((r): HistoryRow => {
+    const e = byPath.get(r.path);
+    const d = e?.data;
+    return {
+      path: r.path, code: r.code, date: r.date, status: r.status, yieldPct: r.yieldPct !== null && isFinite(r.yieldPct) ? r.yieldPct : null,
+      scaleMmol: e?.calc.refMmol ?? null, solvent: d?.solvent ? String(d.solvent) : "", temperature: d?.temperature ? String(d.temperature) : "", duration: d?.duration ? String(d.duration) : "",
+      current: r.path === path,
+    };
+  });
+  return rows.sort((a, b) => (b.yieldPct ?? -1) - (a.yieldPct ?? -1) || b.date.localeCompare(a.date));
+}

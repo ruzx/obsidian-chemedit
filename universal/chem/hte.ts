@@ -80,7 +80,7 @@ export function recipe(d: HteData, f: Record<string, string>, mwOf: (s: string) 
   const pi = prepInfo(d);
   const lines: Line[] = [];
   const replaced = new Set<string>();
-  for (const fac of d.factors ?? []) { const L = fac.levels.map(lvl).find((l) => l.name === f[fac.name]); if (L?.replaces) replaced.add(String(L.replaces).toLowerCase()); }
+  for (const fac of d.factors ?? []) { const L = fac.levels.map(lvl).find((l) => l.name === f[fac.name]); if (L?.replaces) replaced.add(str(L.replaces).toLowerCase()); }
   for (const c of d.fixed ?? []) {
     if (replaced.has(c.name.toLowerCase())) { lines.push({ name: c.name, mmol: null, mg: null, ul: null, how: "omitted (replaced by preformed complex)" }); continue; }
     const mmol = scale * (num(c.eq) ?? 1);

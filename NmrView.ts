@@ -378,7 +378,7 @@ function svgToPngBlob(svg: string, w: number, h: number): Promise<Blob> {
         const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
         const img = new Image();
         img.onload = () => {
-            const c = document.createElement('canvas'); c.width = w; c.height = h;
+            const c = createEl('canvas'); c.width = w; c.height = h;
             const g = c.getContext('2d'); if (!g) { URL.revokeObjectURL(url); reject(new Error('no canvas')); return; }
             g.drawImage(img, 0, 0, w, h); URL.revokeObjectURL(url);
             c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png');
