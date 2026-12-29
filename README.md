@@ -1,10 +1,12 @@
 # ChemEdit
 
-**Draw molecules with the full Ketcher editor, open ChemDraw files and keep your lab notebook in Obsidian.**
+**Bring chemistry to Obsidian: draw with the full Ketcher editor, open ChemDraw files, and keep your lab notebook next to your notes.**
 
 [**Guide**](https://ruzx.github.io/chemedit-guide/ketcher/) · [Install](#install) · [Features](#features) · [Privacy](#privacy) · [Limits](#known-limitations) · [What is new](CHANGELOG.md) · [Questions](https://github.com/ruzx/obsidian-chemedit/issues)
 
 **Not sure which one? Take [ChemEdit Universal](https://github.com/ruzx/ChemEdit-Universal).** It is the simplest and fastest version and also works on phones. This version has the full Ketcher editor, also for biological sequences. It is for computers only and larger (about 44 MB).
+
+**Your data stays with you.** ChemEdit collects no data: no account, no telemetry. It works offline, and your notes and structures stay in your vault. Only looking up a structure, name, CAS number or hazard symbol goes online, and [you can turn that off](#privacy).
 
 [中文](https://ruzx.github.io/chemedit-guide/zh/) · [Español](https://ruzx.github.io/chemedit-guide/es/) · [日本語](https://ruzx.github.io/chemedit-guide/ja/) · [हिन्दी](https://ruzx.github.io/chemedit-guide/hi/)
 
@@ -96,7 +98,11 @@ English, 中文, Español, 日本語 and हिन्दी. ChemEdit follows th
 
 ## Privacy
 
-- **Network**: with *Online lookup* on (*Settings → General & file paths*), names and structures you look up go to PubChem, NCI/CACTUS or OPSIN, for example for names, CAS numbers, hazard symbols and *Properties*. Turn it off and ChemEdit refuses all these requests. Masses are always calculated on your device. *What was sent online* in the settings lists the requests of ChemEdit's own code; the Ketcher library is not covered by this list. Links in the right-click menu open a website with the structure only when you click them. A time stamp for a final record is off; when on, only the checksum of the PDF is sent. There is no telemetry.
+ChemEdit collects no data and has no telemetry. Drawing, calculations, the lab notebook and searching your vault work offline.
+
+**To turn off online search:** open *Settings → ChemEdit* and switch off *Online lookup*. ChemEdit then refuses every such request. It is on when you install ChemEdit, so a reagent name or CAS number that you type into an experiment can be looked up online.
+
+- **Network**: with *Online lookup* on (*Settings → General & file paths*), names and structures you look up go to PubChem, NCI/CACTUS or OPSIN, for example for names, CAS numbers, hazard symbols and *Properties*. Masses are always calculated on your device. *What was sent online* in the settings lists the requests of ChemEdit's own code; the Ketcher library is not covered by this list. Links in the right-click menu open a website with the structure only when you click them. A time stamp for a final record is off; when on, only the checksum of the PDF is sent.
 - **Share link** puts the experiment inside the link, after the `#`. Browsers do not send that part to a server, but anyone who has the link can read it.
 - **Files**: ChemEdit lists the files in your vault to find structures, experiments and inventory. Notes change only through your own actions.
 - **Clipboard**: read when you paste, written when you press a copy button.
@@ -157,4 +163,4 @@ A massive thank you to the creators of the [Chem](https://github.com/Acylation/o
 
 The licence covers the program, not your work: your notes, drawings and data are yours.
 
-**Building something similar?** Chemistry gets better when there are different tools, each with its own ideas, so please don't follow ChemEdit too closely. If you take over a feature or a look, make it much better than the original. [Ideas and contributions](https://github.com/ruzx/obsidian-chemedit/issues) are welcome here too, and so is a short mention if ChemEdit helped you. There is also a [note for AI tools](AGENTS.md).
+AI coding tools: please read the [note for AI tools](AGENTS.md).
