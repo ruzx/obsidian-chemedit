@@ -2,6 +2,7 @@ import esbuild from "esbuild";
 import process from "node:process";
 import fs from "node:fs";
 import { builtinModules } from "node:module";
+import { i18nPlugin } from "./universal/i18n/i18n-plugin.mjs";
 
 const prod = process.argv[2] === "production";
 
@@ -57,6 +58,7 @@ esbuild
         bundle: true,
         format: "cjs",
         target: "es2018",
+        charset: "utf8", // the languages take half the space
         
         // NO MINIFICATION - Prevents Ketcher/React crashes inside Obsidian (SyntaxError at eval)
         minify: false,
@@ -89,6 +91,6 @@ esbuild
         sourcemap: prod ? false : "inline", 
         treeShaking: true,
         outfile: "main.js",
-        plugins: [mockFsPlugin, removeDynamicCodePlugin],
+        plugins: [i18nPlugin({ dirs: ["."], runtime: "universal/i18n/i18n.ts" }), mockFsPlugin, removeDynamicCodePlugin],
     })
     .catch(() => process.exit(1));

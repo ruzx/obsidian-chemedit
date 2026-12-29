@@ -4,6 +4,7 @@ import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
 import { saveStructureFile } from './ChemDrawFiles';
 import { calculateMwOffline } from './SharedEln';
+import { placeOnCanvas } from './universal/plugin/canvasplace';
 
 export function initCanvasBridge(plugin: ChemEditPlugin) {
     plugin.registerEvent(plugin.app.workspace.on('layout-change', () => injectCanvasUI(plugin)));
@@ -261,14 +262,9 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                     canvas.removeNode(nodeToUpdate);
                     canvas.createFileNode({ file: fileToEmbed, pos: { x: posX, y: posY }, size: { width: newWidth, height: newHeight }, save: true });
                 } else {
-                    // FIX: Robust calculation for dropping exactly in the center of the Canvas view!
-                    const zoom = canvas.zoom || 1;
-                    const dropX = ((window.innerWidth / 2) - (canvas.x || 0)) / zoom - (newWidth / 2);
-                    const dropY = ((window.innerHeight / 2) - (canvas.y || 0)) / zoom - (newHeight / 2);
-
                     canvas.createFileNode({
                         file: fileToEmbed,
-                        pos: { x: dropX, y: dropY },
+                        pos: placeOnCanvas(canvas, newWidth, newHeight),
                         size: { width: newWidth, height: newHeight }, 
                         save: true
                     });

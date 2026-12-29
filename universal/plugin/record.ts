@@ -201,7 +201,7 @@ export class RecordModal extends Modal {
     let locked = !isLocked(d), stamp = !!url;
     if (locked) new Setting(c).setName("Lock the experiment").setDesc("Analytical data and the conclusion can still be added; make a new record after that.").addToggle((t) => t.setValue(true).onChange((v) => { locked = v; }));
     if (url) new Setting(c).setName("Trusted time stamp").setDesc(`Sends only the checksum to ${url.replace(/^https?:\/\//, "")}. The answer proves that this PDF existed at that time.`).addToggle((t) => t.setValue(true).onChange((v) => { stamp = v; }));
-    else c.createEl("p", { cls: "ce-lab-muted", text: "A trusted time stamp can be switched on in the settings." });
+    else if (this.plugin.settings.recordStamp !== undefined) c.createEl("p", { cls: "ce-lab-muted", text: "A trusted time stamp can be switched on in the settings." });
     c.createEl("p", { cls: "ce-lab-muted", text: "For a patent or a dispute, also sign the PDF: with your institution's digital signature, or on paper with a witness. The last page has the lines for it." });
     const old = logged(d);
     const row = c.createDiv({ cls: "chemedit-modal-buttons ce-modal-row-end" });

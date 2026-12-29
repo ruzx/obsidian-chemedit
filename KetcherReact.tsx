@@ -3,6 +3,8 @@ import { Editor } from "ketcher-react";
 import { StandaloneStructServiceProvider } from "ketcher-standalone";
 import { Ketcher } from "ketcher-core";
 import "ketcher-react/dist/index.css";
+import { setKetcherLanguage } from "./ketcher-lang";
+import { currentLanguage } from "./universal/i18n/i18n";
 
 type Props = {
 	data: string;
@@ -14,6 +16,7 @@ const KetcherReact = ({ data, onInit, onChange }: Props) => {
     // Generate a unique provider for this specific instance so the background 
     // renderer and popup editor don't fight over the same engine.
     const structServiceProvider = useMemo(() => new StandaloneStructServiceProvider(), []);
+    useMemo(() => setKetcherLanguage(currentLanguage()), []);
 
 	return (
 		<div style={{ width: '100%', height: '100%' }}>

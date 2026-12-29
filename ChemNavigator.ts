@@ -60,7 +60,7 @@ export class ChemNavigatorView extends ItemView {
         this.headerPanel.createEl("h3", { text: "🧪 Chem Navigator", attr: { style: "margin: 0; font-size: 15px; font-weight: 700; color: var(--text-normal);" }});
         
         const tools = this.headerPanel.createDiv({ attr: { style: "display: flex; gap: 5px;" }});
-        const settingsBtn = tools.createEl("button", { attr: { title: "Configure Context Layout", style: "background: transparent; border: none; box-shadow: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;" }});
+        const settingsBtn = tools.createEl("button", { cls: "chem-nav-layout-btn", attr: { title: "Configure Context Layout", style: "background: transparent; border: none; box-shadow: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;" }});
         setIcon(settingsBtn, "settings");
         settingsBtn.onclick = () => this.toggleSettings();
 
@@ -127,7 +127,7 @@ export class ChemNavigatorView extends ItemView {
             activeBtn.setCssStyles({ borderBottomColor: 'var(--interactive-accent)', color: 'var(--interactive-accent)' });
         }
         
-        const settingsBtn = this.headerPanel.querySelector('button[title="Configure Context Layout"]') as HTMLElement;
+        const settingsBtn = this.headerPanel.querySelector('button.chem-nav-layout-btn') as HTMLElement;
         if (settingsBtn) settingsBtn.setCssStyles({ display: this.activeTab === 'context' ? 'flex' : 'none' });
         
         if (this.activeTab !== 'context') {

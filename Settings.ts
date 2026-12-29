@@ -2,12 +2,15 @@
 import { redrawNotes } from './universal/plugin/eln';
 import { STAMP_SERVICES } from './universal/chem/timestamp';
 import { CHEM_PASTE } from './universal/plugin/clipboard';
+import { languageChoices, obsidianLanguage, setLanguage } from './universal/i18n/i18n';
 import { App, Modal, PluginSettingTab, Setting, Notice } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { setHtml } from './utils';
 import { openFeedback } from './universal/plugin/feedback';
 
 export interface ChemEditSettings {
+    /** language of buttons, menus and messages: "auto" (as Obsidian) or a code from universal/i18n/languages.ts */
+    language: string;
     enableEln: boolean;
     enableNavigator: boolean;
     enablePathways: boolean;
@@ -64,6 +67,7 @@ export interface ChemEditSettings {
 }
 
 export const DEFAULT_SETTINGS: ChemEditSettings = {
+    language: "auto",
     enableEln: true, enableNavigator: true, enablePathways: true, enableContextMenu: true, 
     enableScripting: false, enableExcalidrawBridge: true, enableCanvasBridge: true,
     
@@ -133,6 +137,8 @@ export class ChemEditSettingTab extends PluginSettingTab {
 
         const genSec = this.createAccordion(containerEl, "General & file paths", "📂", true);
         
+        new Setting(genSec).setName('Language').setDesc('Language of buttons, menus and messages. Notes, structures and data are never translated. Command names and icons follow after a restart of Obsidian.')
+            .addDropdown(d => { for (const [id, name] of Object.entries(languageChoices())) d.addOption(id, name); d.setValue(this.plugin.settings.language).onChange(async (v) => { this.plugin.settings.language = v; setLanguage(v, obsidianLanguage()); await this.plugin.saveSettings(); this.display(); redrawNotes(this.app); }); });
         new Setting(genSec).setName('Experiments folder').setDesc('Folder where new ELN experiments are saved and where the lab workspace looks for them.').addText(text => text.setPlaceholder('Experiments/').setValue(this.plugin.settings.elnDirectory).onChange(async (v) => { this.plugin.settings.elnDirectory = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Online lookup').setDesc('Lets ChemEdit send structures and names to PubChem, NCI and OPSIN when it needs a name, hazard symbols or a mass it cannot calculate itself. Turn it off for unpublished compounds. Buttons and menu items marked "Web" or "PubChem" still go online when you click them.').addToggle(t => t.setValue(this.plugin.settings.onlineLookup).onChange(async (v) => { this.plugin.settings.onlineLookup = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Default experiment prefix').setDesc('Prefix for new ELN files (e.g., EXP, JH, CHEM).').addText(text => text.setPlaceholder('EXP').setValue(this.plugin.settings.elnPrefix).onChange(async (v) => { this.plugin.settings.elnPrefix = v; await this.plugin.saveSettings(); }));

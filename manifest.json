@@ -1,9 +1,9 @@
 {
   "id": "chemedit",
   "name": "ChemEdit",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "minAppVersion": "1.7.2",
-  "description": "Draw, edit and preview chemical structures and reactions (SMILES, Molfile, CDXML) with Ketcher, and keep an electronic lab notebook with a searchable inventory.",
+  "description": "Chemistry editor (Ketcher) and electronic lab notebook (ELN): draw chemical structures, molecules and reactions, open ChemDraw files, search by structure. SMILES, MOL, CDXML. English, Chinese, Spanish, Japanese, Hindi.",
   "author": "Ruzal Sitdikov",
   "isDesktopOnly": true
 }

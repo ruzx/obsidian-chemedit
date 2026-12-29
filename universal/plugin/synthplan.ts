@@ -7,6 +7,7 @@
 // anything else is a label. Cycles are allowed. Drag to pan, scroll / pinch to zoom.
 
 import { App, FuzzySuggestModal, ItemView, MarkdownPostProcessorContext, MarkdownRenderChild, Menu, Notice, TFile, ViewStateResult, WorkspaceLeaf, debounce, setIcon, setTooltip } from "obsidian";
+import { t } from "../i18n/i18n";
 import type ChemEditPlugin from "./main";
 import { parseElnYaml } from "./eln";
 import { calculateEln } from "../chem/eln";
@@ -600,7 +601,7 @@ export class SynthesisPlanBlock extends MarkdownRenderChild {
         if (lab || sts) hd.createSpan({ cls: `ce-lab-badge ce-sp-sbadge`, text: n.attrs.status ? STATUS_LABEL[sts!] ?? n.attrs.status : lab ?? "" });
         if (inf.smiles && view.structures) structure(c, inf.smiles, D.lH);
         const ft = c.createDiv({ cls: "ce-sp-cardf" });
-        appendRuns(ft.createSpan({ cls: "ce-sp-ttl" }), this.rr(inf.missing ? "note not found — click to create" : inf.title ?? "", false));
+        appendRuns(ft.createSpan({ cls: "ce-sp-ttl" }), this.rr(inf.missing ? t("note not found — click to create") : inf.title ?? "", false));
         if (typeof inf.yieldPct === "number" && isFinite(inf.yieldPct)) ft.createSpan({ cls: "ce-sp-yield", text: Math.round(inf.yieldPct) + "%" });
       }
       // badges: priority, note, tags

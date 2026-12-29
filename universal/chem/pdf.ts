@@ -59,7 +59,9 @@ export class PdfDoc {
   space(h: number) { this.y -= h; }
 
   private tokens(s: string, st: Style): Tok[] {
-    return s.replace(/(\d) (?=°C|%|mmol|mg|g|mL|µL|h|min|equiv)/g, "$1\u00a0").split(/([ \t]+)/).filter(Boolean).map((word): Tok => {
+    return s.replace(/(\d) (?=°C|%|mmol|mg|g|mL|µL|h|min|equiv)/g, "$1\u00a0").split(/([ \t]+)/)
+      // Chinese and Japanese have no spaces: a line may break after every character
+      .flatMap((x) => (/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(x) ? x.match(/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]|[^\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]+/g) ?? [x] : [x])).filter(Boolean).map((word): Tok => {
       if (/^[ \t]/.test(word)) return { word: " ", w: 278, gs: [glyph(" ", st)!] };
       const gs: Glyph[] = [];
       for (const c of word) {

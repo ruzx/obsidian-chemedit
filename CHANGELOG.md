@@ -2,6 +2,16 @@
 
 What changed in each version of ChemEdit. Downloads are on the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases). How to use it: [ChemEdit guide](https://ruzx.github.io/chemedit-guide/).
 
+## 1.7.0
+
+- **Languages**: buttons, menus, messages and settings in 中文 (Chinese), Español, 日本語 (Japanese) and हिन्दी (Hindi). ChemEdit follows the language of Obsidian; the setting *Language* overrides it. A text without a translation is shown in English.
+- Notes, structures and data are never translated. Section headings, statuses and ready-made lab phrases that go into a note stay English, so a note looks the same for everybody.
+- **Drawing window**: in Chinese it uses Ketcher's own official translation. In the other languages the inside of Ketcher stays English.
+- **Final record**: Chinese and Japanese text now breaks into lines.
+- **Fixed, Canvas**: a new structure appears in the middle of what you see, or in the nearest free place beside other cards. Before, it landed below and to the right, often outside the view.
+- The translations were made with AI help. Corrections are welcome: each language is one file, see [the guide](universal/i18n/README.md).
+- **Licence**: GPL-3.0 or later, instead of MIT. For users nothing changes. Versions up to 1.6.2 stay MIT.
+
 ## 1.6.0
 
 Suggestions from [issue 6](https://github.com/ruzx/obsidian-chemedit/issues/6). The experiment table is now the same one as in ChemEdit Universal; notes do not change. It now also does what the 1.x table did (see below). The 1.x table is still there: *Settings → Lab workspace → Experiment table*.

@@ -3,6 +3,8 @@ import { Plugin, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment
 import { initExcalidrawBridge } from './ExcalidrawBridge';
 import { initCanvasBridge } from './CanvasBridge';
 
+import { obsidianLanguage, setLanguage } from './universal/i18n/i18n';
+
 // Modular Imports 
 import { ChemEditSettings, DEFAULT_SETTINGS, ChemEditSettingTab } from './Settings';
 import { ChemEditAPI, buildChemEditAPI } from './ChemEditAPI';
@@ -87,6 +89,7 @@ export default class ChemEditPlugin extends Plugin {
         ChemDataEngine.init();
 
         await this.loadSettings();
+        setLanguage(this.settings.language, obsidianLanguage());
         this.register(captureErrors());
         this.addSettingTab(new ChemEditSettingTab(this.app, this));
         this.renderer = new ChemRenderer(this);

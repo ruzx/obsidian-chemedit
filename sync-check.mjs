@@ -60,7 +60,7 @@ if (args.includes("--copy")) {
   process.exit(0);
 }
 
-const walk = (dir, base = "") => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name), base + e.name + "/") : e.name.endsWith(".ts") ? [base + e.name] : []));
+const walk = (dir, base = "") => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name), base + e.name + "/") : /\.ts$/.test(e.name) || base.startsWith("i18n/") ? [base + e.name] : []));
 const same = [], differ = [], known = [], only = [];
 for (const f of walk(mine)) {
   const o = path.join(theirs, f);

@@ -1,4 +1,4 @@
-// A stock or compound list kept as one file: CSV / TSV (e.g. a KLARA or ChemInventory export), Excel or DataWarrior .dwar.
+// A stock or compound list kept as one file: CSV / TSV, Excel or DataWarrior .dwar.
 // Read once, then searched by text, structure, formula or mass. No Obsidian code here.
 import { parseIdcode } from "./idcode";
 import { prepareSearch, matchPrepared, computeProperties, type SearchMol } from "./props";
