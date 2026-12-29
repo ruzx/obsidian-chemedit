@@ -1,5 +1,5 @@
 // main.ts
-import { Plugin, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
+import { Plugin, Command, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
 import { initExcalidrawBridge } from './ExcalidrawBridge';
 import { initCanvasBridge } from './CanvasBridge';
 
@@ -31,15 +31,20 @@ import type { ChemPaste } from './universal/plugin/clipboard';
 import { fileStamp } from './universal/plugin/dates';
 import { PhotoModal as UniPhotoModal, elnCtxForFile as uniElnCtx } from './universal/plugin/labbook';
 import { setJournalStyle } from './universal/chem/journals';
+import { inlineAt, inlineText } from './universal/chem/inline';
 import type UniPlugin from './universal/plugin/main';
 
 import { ElnRenderer, readEln, hasExperiment, toggleLock, redrawNotes } from './universal/plugin/eln';
 import { RecordModal, checkRecords } from './universal/plugin/record';
+import { setupOnline, SentModal } from './universal/plugin/net';
+import { explainFile } from './universal/plugin/explainview';
+import { exportEln, exportAll } from './universal/plugin/openexport';
+import { backupIfDue, backupNow } from './universal/plugin/backup';
 import { isLocked } from './universal/chem/elnlock';
 import { STOCK_VIEW, StockFileView, stockMenu } from './universal/plugin/stockview';
 import { elnGuard } from './universal/plugin/elnguard';
 import { invalidateSharedSynthesis } from './universal/plugin/synthmap';
-import { SharedElnRenderer, createNewElnExperiment, CreateExperimentModal, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
+import { SharedElnRenderer, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
 import { PolymerElnRenderer } from './PolymerEln';
 import { BioElnRenderer } from './BioEln';
 import { AnalyticalElnRenderer } from './AnalyticalEln';
@@ -52,7 +57,9 @@ import { ChemScriptEngine } from './ScriptEngine'; // <-- NEW IMPORT
 
 // Re-export utils so ExcalidrawBridge / CanvasBridge don't break
 export { embedDataInSvg, extractDataFromSvg } from './utils';
-import { extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg } from './utils';
+import { extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg, drawingClass } from './utils';
+import { simpleCommand } from './universal/plugin/simple';
+import { headerButtons, noteWith, StartModal } from './universal/plugin/start';
 import { NmrBlock, nmrBlock } from './NmrView';
 import { Mol3DModal } from './Mol3D';
 import { CDX_VIEW_TYPE, CdxFileView, editCdxCopy, isOfficeFile, openOffice, pickOfficeFile, readStructureFile, saveStructureFile } from './ChemDrawFiles';
@@ -94,6 +101,7 @@ export default class ChemEditPlugin extends Plugin {
         this.addSettingTab(new ChemEditSettingTab(this.app, this));
         this.renderer = new ChemRenderer(this);
         this.uni = createUniHost(this);
+        setupOnline(this.app, () => this.settings.onlineLookup);
         setJournalStyle(this.settings.drawingStyle);
         this.api = buildChemEditAPI(this);
 
@@ -102,6 +110,10 @@ export default class ChemEditPlugin extends Plugin {
         this.registerViewsAndProcessors();
         this.registerCommands();
         this.registerContextMenus();
+        this.updateHeaderButtons = headerButtons(this);
+        this.addCommand({ id: 'simple-mode', name: 'Simple mode on or off', callback: async () => { await this.setSimple(!this.settings.simpleMode); new Notice(this.settings.simpleMode ? 'Simple mode is on: only the everyday commands and settings are shown.' : 'Simple mode is off: all commands and settings are shown.'); } });
+        if (this.settings.enableEln) this.addCommand({ id: 'new-experiment', name: 'New experiment (ELN)', callback: () => this.uni.newExperiment() });
+        this.addCommand({ id: 'open-start', name: 'Start: what would you like to do?', callback: () => this.openStart() });
 
         if (this.settings.enableExcalidrawBridge) initExcalidrawBridge(this);
         if (this.settings.enableCanvasBridge) initCanvasBridge(this);
@@ -109,6 +121,7 @@ export default class ChemEditPlugin extends Plugin {
         // --- NEW: LOAD SCRIPT ENGINE AFTER VAULT IS READY ---
         this.app.workspace.onLayoutReady(async () => {
             announceDraft(this.app);
+            if (this.firstRun) { void this.saveSettings(); this.openStart(); }
             if (this.settings.enableScripting) {
                 this.scriptEngine = new ChemScriptEngine(this);
                 await this.scriptEngine.loadScripts();
@@ -268,11 +281,11 @@ export default class ChemEditPlugin extends Plugin {
             } else { 
                 const { smiles, name } = splitNamedSmiles(cleanSmiles);
                 
-                const wrap = el.createDiv({ attr: { style: "display: flex; flex-direction: column; align-items: center;" }});
+                const wrap = el.createDiv({ attr: { style: "display: flex; flex-direction: column;" }, cls: drawingClass(this.settings.drawingPosition) });
                 this.renderer.renderSmilesBlock(smiles, wrap, ctx, false, this.settings.width, this.settings.height); 
                 
                 if (name) {
-                    wrap.createDiv({ text: name, attr: { style: "font-size: 14px; font-weight: bold; margin-top: 8px; color: var(--text-normal); text-align: center;" }});
+                    wrap.createDiv({ text: name, attr: { style: "font-size: 14px; font-weight: bold; margin-top: 8px; color: var(--text-normal);" }});
                 }
             }
         });
@@ -282,9 +295,40 @@ export default class ChemEditPlugin extends Plugin {
         this.addCommand({
             id: 'insert-new-molecule', name: 'Draw new SMILES molecule',
             editorCallback: (editor: Editor) => {
+                this.drawInto(editor);
+            }
+        });
+
+        this.addCommand({
+            id: 'insert-inline-molecule', name: 'Draw new inline molecule',
+            editorCallback: (editor: Editor) => {
                 new KetcherModal(this, "", "smiles", (newData, isFile, newFormat) => {
-                    if (isFile) { const cursor = editor.getCursor(); editor.replaceRange(`!${newData}\n`, cursor); editor.setCursor({ line: cursor.line + 1, ch: 0 }); } 
-                    else { const cursor = editor.getCursor(); editor.replaceRange(`\`\`\`${newFormat || "smiles"}\n${newData}\n\`\`\`\n`, cursor); editor.setCursor({ line: cursor.line + 3, ch: 0 }); }
+                    if (!newData) return;
+                    const at = editor.getCursor();
+                    if (!isFile && newFormat && newFormat !== "smiles") {
+                        new Notice("Only SMILES fit into a line of text. Inserted as a block.");
+                        const text = `\n\`\`\`${newFormat}\n${newData}\n\`\`\`\n`;
+                        editor.replaceRange(text, at); editor.setCursor({ line: at.line + text.split("\n").length - 1, ch: 0 });
+                        return;
+                    }
+                    const text = isFile ? `!${newData} ` : inlineText(editor.getLine(at.line), at.ch, this.settings.inlineSmilesPrefix, newData);
+                    editor.replaceRange(text, at); editor.setCursor({ line: at.line, ch: at.ch + text.length });
+                }).open();
+            }
+        });
+
+        this.addCommand({
+            id: 'edit-inline-molecule-at-cursor', name: 'Edit inline molecule under cursor',
+            editorCallback: (editor: Editor) => {
+                const line = editor.getCursor().line;
+                const hit = inlineAt(editor.getLine(line), editor.getCursor().ch, this.settings.inlineSmilesPrefix, true);
+                if (!hit) { new Notice("Place the cursor inside an inline structure ($smiles=…) first."); return; }
+                new KetcherModal(this, hit.smiles, "smiles", (newData, isFile, newFormat) => {
+                    if (!newData) return;
+                    if (editor.getLine(line).slice(hit.from, hit.to) !== hit.smiles) { new Notice("The note changed at the same time, so nothing was written. Please try again."); return; }
+                    if (isFile) { editor.replaceRange(`!${newData}`, { line, ch: hit.start }, { line, ch: hit.to }); return; }
+                    if (newFormat && newFormat !== "smiles") { new Notice("Only SMILES fit into a line of text. Inserted as a block."); editor.replaceRange(`\n\`\`\`${newFormat}\n${newData}\n\`\`\`\n`, { line, ch: hit.start }, { line, ch: hit.to }); return; }
+                    editor.replaceRange(newData, { line, ch: hit.from }, { line, ch: hit.to });
                 }).open();
             }
         });
@@ -549,6 +593,7 @@ ${masterFragments}
         } });
         this.addCommand({ id: 'recover-drawing', name: 'Recover the last unsaved drawing', callback: () => this.recoverDrawing() });
         this.addCommand({ id: 'insert-units', name: 'Insert units and uncertainty calculator', editorCallback: (editor: Editor) => editor.replaceSelection(UNITS_BLOCK) });
+        this.addCommand({ id: 'sent-online', name: 'Show what was sent online', icon: 'globe', callback: () => new SentModal(this.app).open() });
         this.addCommand({ id: 'report-problem', name: 'Report a problem or suggestion', callback: () => openFeedback(this.uni) });
         if (this.settings.enableEln) {
             this.addCommand({ id: 'open-lab', name: 'Open lab workspace (overview)', callback: () => { void this.openLab('overview'); } });
@@ -568,6 +613,15 @@ ${masterFragments}
             };
             this.addCommand({ id: 'eln-final-record', name: 'Make the final record (PDF) of this experiment', icon: 'file-check', checkCallback: withExperiment((f) => new RecordModal(this.uni, f).open()) });
             this.addCommand({ id: 'eln-check-record', name: 'Check the final records of this experiment against their checksums', icon: 'shield-check', checkCallback: withExperiment((f) => { void checkRecords(this.uni, f).then((t) => { new Notice(t, 12000); }); }) });
+            this.addCommand({ id: 'eln-explain', name: 'Show how the numbers of this experiment were calculated', icon: 'calculator', checkCallback: withExperiment((f) => { void explainFile(this.app, f); }) });
+            this.addCommand({ id: 'eln-open-export', name: 'Open export of this experiment (.eln)', icon: 'package-open', checkCallback: withExperiment((f) => { void exportEln(this.uni, [f]); }) });
+            this.addCommand({ id: 'eln-backup', name: 'Back up all experiments now', icon: 'archive', callback: () => { void backupNow(this.uni); } });
+            this.app.workspace.onLayoutReady(() => {
+              const t = window.setTimeout(() => { void backupIfDue(this.uni); }, 90000);
+              this.register(() => window.clearTimeout(t));
+              this.registerInterval(window.setInterval(() => { void backupIfDue(this.uni); }, 36e5));
+            });
+            this.addCommand({ id: 'eln-open-export-all', name: 'Open export of all experiments (.eln)', icon: 'package-open', callback: () => { void exportAll(this.uni); } });
             this.addCommand({ id: 'eln-lock', name: 'Lock or unlock this experiment', icon: 'lock', checkCallback: withExperiment((f, locked) => { toggleLock(this.app, f, locked); }) });
             this.addCommand({ id: 'eln-simple', name: 'Switch the simple ELN view on or off', icon: 'minimize-2', callback: async () => { const u = this.uni.settings; u.elnSimple = !u.elnSimple; await this.saveSettings(); redrawNotes(this.app); new Notice(`Simple ELN view ${u.elnSimple ? 'on' : 'off'}`); } });
             this.addCommand({ id: 'eln-supporting-info', name: "Supporting Information draft from a project's experiments", callback: () => { void new SiProjectModal(this.uni).load(); } });
@@ -735,6 +789,7 @@ ${masterFragments}
             }));
             
             this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor) => {
+                menu.addItem(i => i.setTitle('Insert chemical structure').setIcon('hexagon').onClick(() => this.drawInto(editor)));
                 const selection = editor.getSelection().trim();
                 if (selection && selection.length < 500 && !selection.includes('\n')) {
                     menu.addSeparator();
@@ -752,15 +807,55 @@ ${masterFragments}
     }
 
     drawRibbonEl: HTMLElement | null = null;
+    updateHeaderButtons: () => void = () => {};
+    private firstRun = false;
+
+    /** Draw a structure for the open note; without one, the drawing gets a new note. */
+    drawNew() { this.drawInto(this.app.workspace.getActiveViewOfType(MarkdownView)?.editor ?? null); }
+
+    private drawInto(editor: Editor | null) {
+        new KetcherModal(this, "", "smiles", (newData, isFile, newFormat) => {
+            if (!newData.trim()) { new Notice('Nothing was drawn.'); return; }
+            const text = isFile ? `!${newData}\n` : `\`\`\`${newFormat || "smiles"}\n${newData}\n\`\`\`\n`;
+            if (!editor) { void noteWith(this.app, text); return; }
+            const cursor = editor.getCursor();
+            const before = !isFile && cursor.ch > 0 ? '\n' : ''; // a code block starts on its own line
+            editor.replaceRange(before + text, cursor);
+            editor.setCursor({ line: cursor.line + (before + text).split('\n').length - 1, ch: 0 });
+        }).open();
+    }
+
+    addCommand(c: Command): Command { return super.addCommand(simpleCommand(this, c)); }
+
+    /** One switch: commands, menus, lab pages, settings and the experiment view. */
+    async setSimple(on: boolean) {
+      this.settings.simpleMode = on; this.uni.settings.elnSimple = on;
+      await this.saveSettings();
+      this.app.workspace.getLeavesOfType(LAB_VIEW).forEach((l) => { if (l.view instanceof LabView) l.view.core.refreshAll(); });
+      redrawNotes(this.app);
+    }
+
+    openStart() {
+        const eln = this.settings.enableEln;
+        new StartModal(this, [
+            { icon: 'hexagon', title: 'Draw a structure', text: 'It goes into the open note, or into a new one. Double-click it later to change it.', run: () => this.drawNew() },
+            ...(eln ? [
+                { icon: 'flask-round', title: 'New experiment', text: 'A note with a reaction table that calculates amounts and yield.', run: () => this.uni.newExperiment() },
+                { icon: 'chem-dashboard', title: 'Open the lab', text: 'All experiments, chemicals, orders and protocols in one place.', run: () => { void this.openLab('overview'); } },
+            ] : []),
+        ]).open();
+    }
+
+    /** Drawings in open notes follow a changed setting. */
+    refreshNotes() {
+        this.renderer?.clearCache();
+        this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view instanceof MarkdownView) leaf.view.previewMode.rerender(true); });
+        activeDocument.querySelectorAll('.chemedit-drawing-left, .chemedit-drawing-center').forEach((el) => { el.removeClasses(['chemedit-drawing-left', 'chemedit-drawing-center']); el.addClass(drawingClass(this.settings.drawingPosition)); });
+    }
 
     refreshRibbonIcons() {
         if (!this.drawRibbonEl) this.drawRibbonEl = this.addRibbonIcon('hexagon', 'Draw new molecule', () => {
-            const view = this.app.workspace.getActiveViewOfType(MarkdownView); 
-            if (!view) { new Notice("Place cursor in a Markdown file first."); return; }
-            new KetcherModal(this, "", "smiles", (newData, isFile, newFormat) => {
-                if (isFile) { const cursor = view.editor.getCursor(); view.editor.replaceRange(`!${newData}\n`, cursor); view.editor.setCursor({ line: cursor.line + 1, ch: 0 }); } 
-                else { const cursor = view.editor.getCursor(); view.editor.replaceRange(`\`\`\`${newFormat || "smiles"}\n${newData}\n\`\`\`\n`, cursor); view.editor.setCursor({ line: cursor.line + 3, ch: 0 }); }
-            }).open();
+            this.drawNew();
         });
 
         if (this.settings.showMediaRibbonIcons) {
@@ -797,9 +892,7 @@ ${masterFragments}
                 this.elnRibbonEl = this.addRibbonIcon('flask-round', 'Create blank ELN experiment', () => {
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
                     const currentFolder = this.settings.elnDirectory ? this.settings.elnDirectory : (view?.file?.parent?.path || "");
-                    new CreateExperimentModal(this.app, this, this.settings.elnPrefix, currentFolder, async (expCode) => {
-                        await createNewElnExperiment(this.app, expCode, currentFolder, this.settings.elnSections);
-                    }).open();
+                    this.uni.newExperiment(currentFolder.replace(/\/+$/, ''));
                 });
             } else { this.elnRibbonEl.removeClass('chemedit-hidden'); }
         } else {
@@ -860,7 +953,8 @@ ${masterFragments}
     activateCharacterizationDashboard() { void this.openLab('analytics'); }
 
     async loadSettings() { 
-        this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData()); 
+        const saved = await this.loadData(); this.firstRun = !saved;
+        this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? { simpleMode: true, elnSimple: true }); 
         this.settings.labFolders = { ...(this.settings.labFolders ?? {}) };
         if (migrateOldDashboardSettings(this.settings as any)) await this.saveSettings();
         if ((this.settings as any).useAcsSettings !== undefined) {

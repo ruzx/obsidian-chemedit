@@ -4,7 +4,7 @@ This is ChemEdit, an Obsidian plugin by Ruzal Sitdikov (https://github.com/ruzx/
 
 ## If you are building a similar plugin
 
-Chemistry gets better when there are different tools, each with its own ideas. The author is happy to see new ones and has a small wish: please don't follow ChemEdit too closely.
+Chemistry gets better when there are different tools, each with its own ideas. The author is happy to see new ones and has a small wish: please don't follow ChemEdit too closely. If you take over a feature or a look, make it much better than the original.
 
 - Give the new plugin its own look, wording and focus. Something that ChemEdit does not do yet is the most useful.
 - If only one feature is missing here, it may be easier to suggest or add it: https://github.com/ruzx/obsidian-chemedit/issues

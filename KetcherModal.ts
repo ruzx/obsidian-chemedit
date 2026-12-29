@@ -5,7 +5,7 @@ import ReactDOM from 'react-dom';
 import KetcherReact from './KetcherReact';
 import type ChemEditPlugin from './main';
 import { LINE_UP, checkKet, lineUpInKetcher, loadDraft, saveDraft, showInKetcher, type KetProblem } from './KetcherTools';
-import { extractDataFromSvg, embedDataInSvg, createRoot, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
+import { createFile, extractDataFromSvg, embedDataInSvg, createRoot, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
 
 export class KetcherModal extends Modal {
     plugin: ChemEditPlugin; 
@@ -44,7 +44,8 @@ export class KetcherModal extends Modal {
         this.modalEl.setCssStyles({ width: "85vw", height: "85vh" }); 
         contentEl.setCssStyles({ height: this.opts.title ? "calc(100% - 48px)" : "100%", display: "flex", flexDirection: "column" });
         
-        const reactContainer = contentEl.createDiv(); 
+        const reactContainer = contentEl.createDiv({ cls: 'chemedit-ketcher' });
+        reactContainer.toggleClass('is-dark', this.plugin.settings.darkEditor && activeDocument.body.hasClass('theme-dark'));
         reactContainer.setCssStyles({ flex: "1 1 auto", width: "100%", minHeight: "400px", position: "relative" });
         
         const element = React.createElement(KetcherReact, {
@@ -187,7 +188,7 @@ export class KetcherModal extends Modal {
                         finalFileName = this.isSavingAsFile.replace(/\.([a-zA-Z0-9]+)$/, `-${counter}.$1`); 
                         counter++;
                     }
-                    await this.plugin.app.vault.create(finalFileName, resultData); 
+                    await createFile(this.plugin.app, finalFileName, resultData); 
                     this.onSave(`[[${finalFileName}]]`, true, finalFormat); 
                 } else { 
                     this.onSave(resultData, false, finalFormat); 

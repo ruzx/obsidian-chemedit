@@ -1,78 +1,102 @@
 # ChemEdit
 
-**Bring chemistry to Obsidian: draw with the full Ketcher editor, open ChemDraw files, and keep your lab notebook next to your notes.**
+**Draw molecules with the full Ketcher editor, open ChemDraw files and keep your lab notebook in Obsidian.**
 
-[**中文**](https://ruzx.github.io/chemedit-guide/zh/)：在 Obsidian 中绘制化学结构和反应，并管理电子实验记录本。 · [**Español**](https://ruzx.github.io/chemedit-guide/es/): dibuja estructuras y reacciones químicas y lleva tu cuaderno de laboratorio en Obsidian. · [**日本語**](https://ruzx.github.io/chemedit-guide/ja/)：Obsidian で化学構造式や反応式を描き、電子実験ノートを管理。 · [**हिन्दी**](https://ruzx.github.io/chemedit-guide/hi/): Obsidian में रासायनिक संरचनाएँ और अभिक्रियाएँ बनाएँ और प्रयोगशाला नोटबुक रखें।
+[**Guide**](https://ruzx.github.io/chemedit-guide/ketcher/) · [Install](#install) · [Features](#features) · [Privacy](#privacy) · [Limits](#known-limitations) · [What is new](CHANGELOG.md) · [Questions](https://github.com/ruzx/obsidian-chemedit/issues)
 
-**[How-to guide](https://ruzx.github.io/chemedit-guide/ketcher/)** · **[What changed in each version](CHANGELOG.md)** · **[Releases](https://github.com/ruzx/obsidian-chemedit/releases)**
+**Not sure which one? Take [ChemEdit Universal](https://github.com/ruzx/ChemEdit-Universal).** It is the simplest and fastest version and also works on phones. This version has the full Ketcher editor, also for biological sequences. It is for computers only and larger (about 44 MB).
 
-<img width="800" alt="chemedit demo new" src="https://github.com/user-attachments/assets/9d282240-cb11-434c-a60f-466b912d9b04" />
+[中文](https://ruzx.github.io/chemedit-guide/zh/) · [Español](https://ruzx.github.io/chemedit-guide/es/) · [日本語](https://ruzx.github.io/chemedit-guide/ja/) · [हिन्दी](https://ruzx.github.io/chemedit-guide/hi/)
 
-## What you get
+<img width="800" alt="Drawing a structure in ChemEdit" src="https://github.com/user-attachments/assets/9d282240-cb11-434c-a60f-466b912d9b04" />
 
-| | | Since |
-|---|---|---|
-| ✏️ **Ketcher editor** | Molecules, reactions and biological sequences; double-click any structure to edit it. | Aug 2026 |
-| 📓 **Lab notebook (ELN)** | Reagent table that calculates masses, equivalents and yields, next to your notes. | Aug 2026 |
-| 🔎 **Structure search and inventory** | Draw a fragment and find it in your compounds and inventory; since December also in all notes. | Sep 2026 |
-| 🗺️ **Synthesis plans** | Plan routes as a map of real structures. | Oct 2026 |
-| 🎨 **Canvas and Excalidraw** | A chemistry toolbar inside both, so structures go on your boards too. | Oct 2026 |
-| 📈 **NMR prediction and 3D viewer** | Offline, on your device. | Dec 2026 |
-| 🧪 **ChemDraw** | Edits `.cdxml`, opens `.cdx` and drawings inside Word, PowerPoint and Excel, and pastes with `Ctrl/Cmd+V`. | Dec 2026 |
-| ✍️ **Procedure from the table** | An experimental paragraph in ACS style that follows the reagent table. | Dec 2026 |
-| 📷 **Photos that file themselves** | Write RS253 on a paper next to the flask or TLC plate; the photo goes to that experiment. | Dec 2026 |
-| 📦 **Inventory from one file** | Your `.csv`, `.xlsx` or `.dwar` list, searchable by substructure. | Dec 2026 |
-| 🔒 **Lock and final record** | Finished experiments are locked; one PDF with a checksum keeps the originals. | Dec 2026 |
-| 🌍 **5 languages** | English, 中文, Español, 日本語, हिन्दी. | 1.7.0 |
+## What it does
 
-*Since* is the month of the first release that has it; see the [changes](CHANGELOG.md) and [releases](https://github.com/ruzx/obsidian-chemedit/releases). Free and open source (GPL-3.0). Do not need all of it? Most parts can be turned off.
+- **Draw** molecules, reactions and biological sequences in the Ketcher editor.
+- **Write experiments.** The reagent table calculates masses, equivalents and yields.
+- **Find structures.** Draw a fragment and search your notes, compounds and inventory.
+- **Open ChemDraw files**, or paste from ChemDraw with `Ctrl/Cmd+V`.
+- **Keep your data.** Everything is in plain Markdown notes in your own vault.
 
-The lab notebook in action:
-
-<img width="800" alt="ELNquckdemo-ezgif com-optimize" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
-
-## Which ChemEdit?
-
-| Version | Works on | Choose it when |
-|---|---|---|
-| [ChemEdit Universal](https://github.com/ruzx/ChemEdit-Universal) (Obsidian plugin) | Windows, macOS, Linux, Android, iOS | you use Obsidian, also on a phone; small and quick to start; the whole program in 5 languages |
-| **ChemEdit** (this plugin) | Windows, macOS, Linux | you use Obsidian on a computer and want the Ketcher editor |
-| [Web app](https://ruzx.github.io/chemedit/) | any browser, also phones | you want to try it now, or do not use Obsidian |
-| [Desktop app](https://github.com/ruzx/chemedit/releases) | Windows, macOS, Linux | you want to open structure files with a double-click |
-
-How-to pages for all of them: **[ChemEdit guide](https://ruzx.github.io/chemedit-guide/)**.
-
-## Features in detail
-
-- **Structures in notes**: `smiles`, `mol` and other blocks, `$smiles=CCO` inside a sentence, and embedded files such as `![[file.cdxml]]`. Double-click to edit in Ketcher. The drawings follow light and dark mode.
-- **Files**: edits `.mol`, `.rxn`, `.cdxml`, `.ket`, `.sdf`; reads ChemDraw `.cdx`, drawings inside Word, PowerPoint and Excel files, and DataWarrior `.dwar`. Biological sequences (FASTA, HELM and others) open in Ketcher's macromolecule mode.
-- **Paste from ChemDraw** with `Ctrl/Cmd+V` in any note, as SMILES or CDXML.
-- **Lab notebook**: an experiment table with reagent suggestions, equivalents, yields and units, a procedure in ACS style that follows the table, photos and TLC plates that find their experiment, spectra, locking of finished experiments, and a Supporting Information draft.
-- **Inventory from one file**: a `.csv`, `.xlsx` or `.dwar` list, searched by **substructure**, text, CAS number, formula or mass.
-- **Final record**: one PDF with the original files inside, a SHA-256 checksum and an optional time stamp. Not a certified (GLP, 21 CFR Part 11) record.
-- **Planning**: synthesis plans and maps, status board, calculators, units with uncertainty.
-- **Offline ¹H/¹³C NMR prediction** and a **3D viewer**.
-- **Languages**: English, 中文, Español, 日本語 and हिन्दी. It follows the language of Obsidian; notes and data are never translated. The Ketcher drawing window itself is in English or Chinese; [ChemEdit Universal](https://github.com/ruzx/ChemEdit-Universal) is translated completely. [Add or correct a language](universal/i18n/README.md).
-- **Optional parts**: most features have a switch in the settings, and *Simple ELN* shows only the essentials.
-
-![Adding reagents from the inventory, CAS lookup, units, several solvents and locking](docs/whats-new-1.6.gif)
-
-| | |
-|---|---|
-| ![Lab overview](docs/screenshots/lab-overview.png)<br>Lab overview | ![Find in vault](docs/screenshots/find-in-vault.png)<br>Substructure search in the vault |
-| ![Synthesis plan](docs/screenshots/synthesis-plan.png)<br>Synthesis plan | ![Status board](docs/screenshots/status-board.png)<br>Status board |
+You need only a part of it? Most features can be turned off in the settings.
 
 ## Install
 
-- **In Obsidian**: *Settings → Community plugins → Browse*, search for **ChemEdit**, then *Install* and *Enable*.
-- **By hand**: download `main.js`, `manifest.json` and `styles.css` from the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases/latest) into `<vault>/.obsidian/plugins/chemedit/`, then enable the plugin.
-- Use either ChemEdit or ChemEdit Universal, not both at once: both draw the `smiles` blocks.
+1. In Obsidian on a computer, open *Settings → Community plugins → Browse*.
+2. Search for **ChemEdit**, then press *Install* and *Enable*.
+3. A start window opens: draw a structure, start an experiment or open the lab. Later, draw with the hexagon at the top right of a note.
 
-First steps: click the hexagon in the left bar to draw a structure, or the flask to start an experiment. The rest is in the [guide](https://ruzx.github.io/chemedit-guide/ketcher/).
+No plugin icons on the left? Obsidian hides this bar in new vaults: turn on *Settings → Interface → Show ribbon*.
 
-## Privacy & permissions
+ChemEdit starts in *simple mode* with only the everyday commands and settings. Turn it off at the top of the settings to see everything.
 
-- **Network**: with *Online lookup* on (*Settings → General & file paths*), names and structures you look up go to PubChem, NCI/CACTUS or OPSIN, for example for names, CAS numbers, hazard symbols and *Properties*. Turn it off and ChemEdit sends nothing by itself. Links in the right-click menu open a website with the structure only when you click them. A time stamp for a final record is off; when on, only the checksum of the PDF is sent. There is no telemetry.
+Double-click a structure in a note to edit it. The [guide](https://ruzx.github.io/chemedit-guide/ketcher/) shows the rest step by step.
+
+## Other versions
+
+- [**ChemEdit Universal**](https://github.com/ruzx/ChemEdit-Universal): the simplest and fastest version, for computers and phones. Use one of the two plugins, not both at once.
+- [**Web app**](https://ruzx.github.io/chemedit/): try it in the browser, without Obsidian.
+- [**Desktop app**](https://github.com/ruzx/chemedit/releases): opens structure files with a double-click.
+
+---
+
+# More details
+
+[Features](#features) · [Open and transparent](#open-and-transparent) · [Privacy](#privacy) · [Known limitations](#known-limitations) · [File formats](#file-formats-and-trademarks) · [For developers](#for-developers) · [Citing](#citing) · [Thanks](#thanks) · [Related plugins](#related-plugins) · [License](#license)
+
+## Features
+
+<img width="800" alt="The lab notebook in action" src="https://github.com/user-attachments/assets/5a4a6d77-9652-4501-8ce9-5ff0cb226953" />
+
+### Drawing
+
+- `smiles`, `mol` and other blocks. The drawings follow light and dark mode.
+- Styles: ACS, RSC, Wiley, Thieme (Synthesis, Synlett), Adv. Synth. Catal., Helvetica and *Totally Synthetic*.
+- Structures inside a sentence: `$smiles=CCO`, or the command *Draw new inline molecule*.
+- Files in a note, also with a size: `![[file.cdxml|400x300]]`.
+- A chemistry toolbar in Canvas and Excalidraw, and a 3D viewer.
+- Edits `.mol`, `.rxn`, `.cdxml`, `.ket` and `.sdf`. Reads ChemDraw `.cdx`, DataWarrior `.dwar` and ChemDraw drawings inside Word, PowerPoint and Excel files. Sequences (FASTA, HELM and others) open in Ketcher's macromolecule mode.
+
+### Lab notebook
+
+- Reagents are suggested from your inventory and earlier experiments.
+- A procedure in ACS style follows the table.
+- Write the code, for example RS253, on a paper next to the flask or TLC plate: the photo goes to that experiment.
+- Finished experiments are locked. A mark shows if a locked table was changed later.
+- Automatic backups of all notes with a reagent table (turn them on in the settings).
+- Final record: one PDF with the original files, a SHA-256 checksum and an optional time stamp.
+- Spectra, attachments and a Supporting Information draft.
+
+### Lab and planning
+
+- Inventory from one `.csv`, `.xlsx` or `.dwar` file, searched by substructure, text, CAS number, formula or mass.
+- Status board, synthesis plans and maps, calculators, units with uncertainty and offline NMR prediction.
+
+![Lab overview](docs/screenshots/lab-overview.png)
+
+![Synthesis plan](docs/screenshots/synthesis-plan.png)
+
+### Languages
+
+English, 中文, Español, 日本語 and हिन्दी. ChemEdit follows the language of Obsidian; notes and data are never translated. The Ketcher drawing window itself is in English or Chinese; [ChemEdit Universal](https://github.com/ruzx/ChemEdit-Universal) is translated completely. [Add or correct a language](universal/i18n/README.md).
+
+### Since when
+
+- August 2026: Ketcher editor and lab notebook.
+- September 2026: inventory and structure search.
+- October 2026: synthesis plans, Canvas and Excalidraw toolbar.
+- December 2026: ChemDraw `.cdx` files and paste, NMR prediction, 3D viewer, procedure from the table, photos that file themselves, inventory from one file, lock and final record, five languages, calculation list and open export.
+
+## Open and transparent
+
+- **Every number can be checked.** *Show the calculation* lists the formula and the values behind each mass, amount and yield. The final record has the same list.
+- **You see what leaves your device.** *What was sent online* in the settings lists every request that ChemEdit's own code made: when, to which service and which text. Online lookup has one switch, and [one file](universal/plugin/net.ts) does all of it; the build stops if other code of ChemEdit goes online.
+- **Your work is not locked in.** Notes are plain Markdown. *Open export* packs one experiment or all of them, with files, structures and data, into an `.eln` file, the open format of [The ELN Consortium](https://github.com/TheELNConsortium/TheELNFileFormat). It is a ZIP file that you can also open without ChemEdit.
+- **Tests you can repeat.** The [test scripts and results](https://github.com/ruzx/ChemEdit-Universal/tree/HEAD/tools/validation) of the shared engine are public, including the cases that still fail.
+
+## Privacy
+
+- **Network**: with *Online lookup* on (*Settings → General & file paths*), names and structures you look up go to PubChem, NCI/CACTUS or OPSIN, for example for names, CAS numbers, hazard symbols and *Properties*. Turn it off and ChemEdit refuses all these requests. Masses are always calculated on your device. *What was sent online* in the settings lists the requests of ChemEdit's own code; the Ketcher library is not covered by this list. Links in the right-click menu open a website with the structure only when you click them. A time stamp for a final record is off; when on, only the checksum of the PDF is sent. There is no telemetry.
 - **Share link** puts the experiment inside the link, after the `#`. Browsers do not send that part to a server, but anyone who has the link can read it.
 - **Files**: ChemEdit lists the files in your vault to find structures, experiments and inventory. Notes change only through your own actions.
 - **Clipboard**: read when you paste, written when you press a copy button.
@@ -84,7 +108,7 @@ First steps: click the hexagon in the left bar to draw a structure, or the flask
 - Ketcher does not support every ChemDraw object, so check complex `.cdxml` files after editing.
 - Predicted NMR shifts are estimates: about ±0.2 ppm for ¹H and ±3–5 ppm for ¹³C.
 - Codes in handwriting are sometimes misread; you always check the code before the photo is filed.
-- The experiment lock prevents mistakes; it is not access control.
+- The experiment lock and its mark show changes and prevent mistakes. They are not access control, and the final record is not a certified (GLP, 21 CFR Part 11) record.
 
 ## File formats and trademarks
 
@@ -93,24 +117,23 @@ First steps: click the hexagon in the left bar to draw a structure, or the flask
 - ChemEdit is an independent project. It is not made, approved or supported by the makers of ChemDraw or Mnova. Product names and trademarks belong to their owners and are used here only to say which files can be opened.
 - ChemEdit is free and comes without any warranty; see the [licence](LICENSE).
 
-## Build and release
+## For developers
 
 ```bash
 npm ci          # exactly the versions in package-lock.json
 npm run build   # → main.js, styles.css
 ```
 
-GitHub Actions builds each release (`.github/workflows/release.yml`). Set the same version in `manifest.json`, `package.json`, `versions.json` and `CITATION.cff`, then push a tag with that version and no "v", for example `1.6.0`. The workflow makes a **draft** release with `main.js`, `manifest.json` and `styles.css`; publish it when it looks right. `node sync-check.mjs` lists code that should be the same in ChemEdit and ChemEdit Universal but differs.
+- **By hand**: put `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/ruzx/obsidian-chemedit/releases/latest) into `<vault>/.obsidian/plugins/chemedit/`.
+- **Old notes keep working**: each build checks that all commands, code blocks, settings and file types of earlier versions are still there (`compat-check.mjs`).
+- **Release**: set the same version in `manifest.json`, `package.json`, `versions.json` and `CITATION.cff`, then push a tag with that version and no "v", for example `1.8.0`. GitHub Actions makes a **draft** release; publish it when it looks right.
+- `node sync-check.mjs` lists code that should be the same in ChemEdit and ChemEdit Universal but differs.
 
 ## Citing
 
 If ChemEdit helps your work, please cite it: see [CITATION.cff](CITATION.cff) or "Cite this repository" on GitHub.
 
-## Questions and problems
-
-Please [open an issue](https://github.com/ruzx/obsidian-chemedit/issues), or use *Report a problem* in the lab sidebar.
-
-## Acknowledgements
+## Thanks
 
 A massive thank you to the creators of the [Chem](https://github.com/Acylation/obsidian-chem) and [Ketcher](https://github.com/yuleicul/obsidian-ketcher) Obsidian plugins. Their fantastic work provided the initial inspiration to build this tool. ChemEdit was ultimately born out of a desire to create a dedicated Electronic Lab Notebook (ELN) experience in Obsidian—one that offers seamless, visual molecule editing and native, dynamic interactive support for SMILES, ChemDraw (`.cdxml`) and Mol (`.mol`) files.
 
@@ -119,18 +142,14 @@ A massive thank you to the creators of the [Chem](https://github.com/Acylation/o
 - [Ketcher](https://github.com/epam/ketcher) by EPAM Systems, including its Chinese texts (Apache-2.0)
 - [SmilesDrawer](https://github.com/reymond-group/smilesDrawer) by the Reymond Group
 
-## Related Chemistry Plugins
+## Related plugins
 
-You may also find these useful:
-
-| Plugin | Description |
-| --- | --- |
-| [Chem](https://github.com/Acylation/obsidian-chem) | Render **SMILES** structures locally using SmilesDrawer and RDKit.js. Great for fast inline visualization without requiring an external service. |
-| [Ketcher](https://github.com/yuleicul/obsidian-ketcher) | Embed the Ketcher molecule editor directly inside Obsidian to draw and edit molecules and reactions. |
-| [Chemical Structure Renderer](https://github.com/xaya1001/obsidian-chemical-structure-renderer) | Render **SMILES** structures using the Ketcher + Indigo rendering service. Supports SVG/PNG output and custom rendering servers. |
-| [LaTeX Suite](https://github.com/artisticat1/obsidian-latex-suite) | Makes writing chemistry equations easier with LaTeX packages such as `mhchem` and `chemfig`. |
-| [TikZJax](https://github.com/artisticat1/obsidian-tikzjax) | Render TikZ diagrams directly inside Obsidian, including figures created with `chemfig`. |
-| [Excalidraw](https://github.com/zsviczian/obsidian-excalidraw-plugin) | Draw reaction mechanisms, synthesis schemes, and lecture notes by hand. |
+- [Chem](https://github.com/Acylation/obsidian-chem): SMILES structures with SmilesDrawer and RDKit.js.
+- [Ketcher](https://github.com/yuleicul/obsidian-ketcher): the Ketcher editor inside Obsidian.
+- [Chemical Structure Renderer](https://github.com/xaya1001/obsidian-chemical-structure-renderer): SMILES structures with the Ketcher and Indigo service.
+- [LaTeX Suite](https://github.com/artisticat1/obsidian-latex-suite): chemical equations with `mhchem` and `chemfig`.
+- [TikZJax](https://github.com/artisticat1/obsidian-tikzjax): TikZ and `chemfig` figures.
+- [Excalidraw](https://github.com/zsviczian/obsidian-excalidraw-plugin): mechanisms and schemes by hand.
 
 ## License
 
@@ -138,4 +157,4 @@ You may also find these useful:
 
 The licence covers the program, not your work: your notes, drawings and data are yours.
 
-**Building something similar?** Different tools make chemistry better, so please give yours its own ideas and look rather than following ChemEdit closely. [Suggestions and contributions](https://github.com/ruzx/obsidian-chemedit/issues) are welcome here too, and so is a short mention if ChemEdit helped you. There is also a [note for AI tools](AGENTS.md).
+**Building something similar?** Chemistry gets better when there are different tools, each with its own ideas, so please don't follow ChemEdit too closely. If you take over a feature or a look, make it much better than the original. [Ideas and contributions](https://github.com/ruzx/obsidian-chemedit/issues) are welcome here too, and so is a short mention if ChemEdit helped you. There is also a [note for AI tools](AGENTS.md).

@@ -4,6 +4,7 @@
 import { App, FuzzySuggestModal, MarkdownPostProcessorContext, Menu, Notice, TFile, parseYaml, setIcon, stringifyYaml, Editor } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { CALCS, CALC_BY_ID, CalcDef, CalcData, Row, Field, Plot, n } from "../chem/calcs";
+import { changeBlock, changedNotice } from "./blockopts";
 import { HteView } from "./hteview";
 import { PlateView } from "./plateview";
 import { BLANK_HTE } from "../chem/hte";
@@ -54,18 +55,10 @@ function plotSvg(p: Plot): string {
 export class CalcRenderer {
   constructor(private plugin: ChemEditPlugin) {}
 
-  private async save(el: HTMLElement, ctx: MarkdownPostProcessorContext, d: CalcData) {
-    const info = ctx.getSectionInfo(el);
-    const file = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
-    if (!info || !(file instanceof TFile)) { new Notice("Couldn't locate the calculator block."); return; }
-    const yaml = stringifyYaml(d).replace(/\n$/, "");
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const m = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/.exec(lines[info.lineStart] ?? "");
-      const prefix = m?.[1] ?? "";
-      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...yaml.split("\n").map((l) => prefix + l));
-      return lines.join("\n");
-    });
+  private async save(el: HTMLElement, ctx: MarkdownPostProcessorContext, d: CalcData, source: string) {
+    if (!ctx.getSectionInfo(el)) { new Notice("Couldn't locate the calculator block."); return; }
+    const body = stringifyYaml(d).replace(/\n$/, "");
+    if (!await changeBlock(this.plugin.app, el, ctx, source, () => ({ body }))) changedNotice();
   }
 
   render(tag: string, source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
@@ -74,7 +67,7 @@ export class CalcRenderer {
     catch (e) { el.createDiv({ cls: "chemedit-error", text: `Calculator: ${errMsg(e)}` }); return; }
     const type = str(d.type) || LEGACY_DEFAULT[tag] || "";
     const box = el.createDiv({ cls: "ce-calc" });
-    const save = () => { void this.save(el, ctx, d); };
+    const save = () => { void this.save(el, ctx, d, source); };
     if (type === "matrix" || type === "hte") {
       if (type === "matrix") { const conv = HteView.fromMatrix(d); for (const k of Object.keys(d)) delete d[k]; Object.assign(d, conv); }
       const key = ctx.sourcePath + "|" + str(d.title);

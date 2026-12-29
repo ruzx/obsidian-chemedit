@@ -5,6 +5,7 @@
 // Nothing here talks to the internet: look-up links only open when you click them.
 
 import { ItemView, TFile, WorkspaceLeaf, debounce, setIcon } from "obsidian";
+import { openOnline } from "./net";
 import type ChemEditPlugin from "./main";
 import { loadExperiments, canonSmiles } from "./synthmap";
 import { MODULES } from "./lab";
@@ -206,7 +207,7 @@ export class ContextPanel {
     for (const l of this.links()) {
       if (!linkUsable(l.url, c)) continue;
       const a = row.createEl("a", { cls: "ce-ctx-link", text: l.label, href: "#" });
-      a.onclick = (e) => { e.preventDefault(); window.open(expandLink(l.url, c), "_blank"); };
+      a.onclick = (e) => { e.preventDefault(); openOnline(expandLink(l.url, c)); };
       n++;
     }
     if (!n) row.createDiv({ cls: "ce-ctx-muted", text: "No look-up links fit this compound." });

@@ -1,14 +1,29 @@
 // Settings.ts
+import { BACKUPS, backupIfDue, backupNow } from './universal/plugin/backup';
 import { redrawNotes } from './universal/plugin/eln';
+import { SentModal } from './universal/plugin/net';
 import { STAMP_SERVICES } from './universal/chem/timestamp';
 import { CHEM_PASTE } from './universal/plugin/clipboard';
 import { languageChoices, obsidianLanguage, setLanguage } from './universal/i18n/i18n';
-import { App, Modal, PluginSettingTab, Setting, Notice } from 'obsidian';
+import { App, Modal, PluginSettingTab, Setting as ObsidianSetting, Notice } from 'obsidian';
 import type ChemEditPlugin from './main';
+import { settingShown } from './universal/plugin/simple';
 import { setHtml } from './utils';
+import { JOURNAL_STYLES, setJournalStyle } from './universal/chem/journals';
 import { openFeedback } from './universal/plugin/feedback';
 
+/** Simple mode hides the settings that are not for every day. */
+let host: ChemEditPlugin | null = null;
+class Setting extends ObsidianSetting {
+    setName(name: string | DocumentFragment): this {
+        if (typeof name === 'string' && host && !settingShown(host, name)) this.settingEl.addClass('chemedit-hidden');
+        return super.setName(name);
+    }
+}
+
 export interface ChemEditSettings {
+    /** only the everyday commands, menus and settings; on for new users */
+    simpleMode: boolean;
     /** language of buttons, menus and messages: "auto" (as Obsidian) or a code from universal/i18n/languages.ts */
     language: string;
     enableEln: boolean;
@@ -36,6 +51,9 @@ export interface ChemEditSettings {
     width: number; height: number; inlineWidth: number; inlineHeight: number;
     useSvgSmiles: boolean; 
     pngScale: number;
+    drawingPosition: 'left' | 'center';
+    darkEditor: boolean;
+    headerButton: boolean;
     drawingStyle: string; // <-- NEW: Replaces useAcsSettings
     forceSmilesDrawerForAll: boolean; 
     lightTheme: string; darkTheme: string;
@@ -78,7 +96,7 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
     lightTheme: 'light', darkTheme: 'dark',
     inlineSmilesPrefix: '$smiles=', inlineMolPrefix: '$mol=', 
     smartPasteSmiles: false, smartPasteMol: false,
-    useSvgSmiles: true, pngScale: 4, drawingStyle: 'acs1996', forceSmilesDrawerForAll: false, mediaSavePath: "Assets/", 
+    useSvgSmiles: true, pngScale: 4, drawingStyle: 'acs1996', simpleMode: false, drawingPosition: 'left', darkEditor: true, headerButton: true, forceSmilesDrawerForAll: false, mediaSavePath: "Assets/", 
     
     showMediaRibbonIcons: false, showElnRibbonIcon: true, showDashboardRibbonIcon: true, showNavigatorRibbonIcon: false, 
     
@@ -120,7 +138,8 @@ export class ChemEditSettingTab extends PluginSettingTab {
     
     display(): void {
         const {containerEl} = this; 
-        containerEl.empty(); 
+        containerEl.empty(); host = this.plugin;
+        new ObsidianSetting(containerEl).setName('Simple mode').setDesc('Shows only the everyday commands, menus, lab pages and settings. Turn it off to see everything. Your notes and data stay the same.').addToggle(t => t.setValue(this.plugin.settings.simpleMode).onChange(async (v) => { await this.plugin.setSimple(v); this.display(); }));
         
         const howtoEl = containerEl.createDiv({ cls: 'chemedit-settings-howto' });
         howtoEl.createDiv({ cls: 'chemedit-settings-howto-title', text: 'Quick how-to' });
@@ -130,7 +149,7 @@ export class ChemEditSettingTab extends PluginSettingTab {
             li.createEl('b', { text: `${label}: ` });
             for (const p of parts) { if (typeof p === 'string') li.appendText(p); else li.createEl('code', { text: p.code }); }
         };
-        tip('Draw', ['Click the hexagon icon in the left ribbon to draw a new structure.']);
+        tip('Draw', ['Click the hexagon at the top right of a note to draw a new structure.']);
         tip('Embeds', ['Type ', { code: '![[molecule.mol]]' }, ' or ', { code: '![[reaction.rxn]]' }, ' directly in any note.']);
         tip('Lab', ['Click the flask icon in the ribbon (or use the command palette, ', { code: 'Ctrl+P' }, ') to open the lab workspace.']);
         tip('Edit', ['Double-click any rendered molecule to open Ketcher.']);
@@ -140,7 +159,8 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(genSec).setName('Language').setDesc('Language of buttons, menus and messages. Notes, structures and data are never translated. Command names and icons follow after a restart of Obsidian.')
             .addDropdown(d => { for (const [id, name] of Object.entries(languageChoices())) d.addOption(id, name); d.setValue(this.plugin.settings.language).onChange(async (v) => { this.plugin.settings.language = v; setLanguage(v, obsidianLanguage()); await this.plugin.saveSettings(); this.display(); redrawNotes(this.app); }); });
         new Setting(genSec).setName('Experiments folder').setDesc('Folder where new ELN experiments are saved and where the lab workspace looks for them.').addText(text => text.setPlaceholder('Experiments/').setValue(this.plugin.settings.elnDirectory).onChange(async (v) => { this.plugin.settings.elnDirectory = v; await this.plugin.saveSettings(); }));
-        new Setting(genSec).setName('Online lookup').setDesc('Lets ChemEdit send structures and names to PubChem, NCI and OPSIN when it needs a name, hazard symbols or a mass it cannot calculate itself. Turn it off for unpublished compounds. Buttons and menu items marked "Web" or "PubChem" still go online when you click them.').addToggle(t => t.setValue(this.plugin.settings.onlineLookup).onChange(async (v) => { this.plugin.settings.onlineLookup = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('Online lookup').setDesc('Structures for names, names for structures, CAS numbers and hazard symbols from OPSIN, PubChem and NCI, when ChemEdit needs them. The name or the structure is sent. Off: ChemEdit refuses every such request. Links that you click still open your browser.').addToggle(t => t.setValue(this.plugin.settings.onlineLookup).onChange(async (v) => { this.plugin.settings.onlineLookup = v; await this.plugin.saveSettings(); }));
+        new Setting(genSec).setName('What was sent online').setDesc('Every request that ChemEdit made, with the time, the service and the text that was sent. The list stays on this device.').addButton(b => b.setButtonText('Show…').onClick(() => new SentModal(this.app).open()));
         new Setting(genSec).setName('Default experiment prefix').setDesc('Prefix for new ELN files (e.g., EXP, JH, CHEM).').addText(text => text.setPlaceholder('EXP').setValue(this.plugin.settings.elnPrefix).onChange(async (v) => { this.plugin.settings.elnPrefix = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Analytical sections').setDesc('Comma-separated list of sections to auto-generate inside new experiments.').addText(text => text.setPlaceholder('TLC, LCMS, NMR').setValue(this.plugin.settings.elnSections).onChange(async (v) => { this.plugin.settings.elnSections = v; await this.plugin.saveSettings(); }));
         new Setting(genSec).setName('Compound library file path').setDesc('Point to a .md file (e.g. Meta/Compounds.md) that contains markdown tables or lists of your common chemicals. Used for auto-filling.').addText(text => text.setPlaceholder('Meta/Compounds.md').setValue(this.plugin.settings.libraryFilePath).onChange(async (v) => { this.plugin.settings.libraryFilePath = v; await this.plugin.saveSettings(); }));
@@ -169,7 +189,7 @@ export class ChemEditSettingTab extends PluginSettingTab {
 
         new Setting(labSec).setName('Experiment table').setDesc('The new table suggests reagents while you type and locks finished experiments. Both use the same notes. Reopen a note to see the change.')
             .addDropdown(d => d.addOptions({ shared: 'New (as in ChemEdit Universal)', classic: '1.x table' }).setValue(st.elnTable).onChange(async (v) => { st.elnTable = v === 'classic' ? 'classic' : 'shared'; await this.plugin.saveSettings(); }));
-        new Setting(labSec).setName('Lock completed experiments').setDesc('Setting an experiment to Completed locks its table and text. Analytical data and the conclusion stay open, and Unlock asks for a reason. This prevents mistakes; it is not a certified record.')
+        new Setting(labSec).setName('Lock completed experiments').setDesc('Setting an experiment to Completed locks its table and text. Analytical data and the conclusion stay open, and Unlock asks for a reason. A checksum shows later if the locked text was changed outside ChemEdit. This prevents mistakes; it is not a certified record.')
             .addToggle(t => t.setValue(st.elnLockCompleted).onChange(async (v) => { st.elnLockCompleted = v; await this.plugin.saveSettings(); }));
 
         const ust = st as unknown as Record<string, unknown>;
@@ -180,6 +200,10 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(labSec).setName('Trusted time stamp for final records').setDesc('Shows that the record existed at that time (RFC 3161). Only the checksum is sent, never your data. For “Another service…” put its address in the box. In the EU, only the stamp of a qualified (eIDAS) service is presumed correct by law.')
             .addDropdown(d => d.addOptions(STAMP_SERVICES).setValue(String(ust.recordStamp ?? '')).onChange(async (v) => { ust.recordStamp = v; await this.plugin.saveSettings(); }))
             .addText(t => t.setPlaceholder('https://…').setValue(String(ust.recordStampUrl ?? '')).onChange(async (v) => { ust.recordStampUrl = v.trim(); await this.plugin.saveSettings(); }));
+        new Setting(labSec).setName('Back up experiments').setDesc('A dated copy of all experiments with their files, in one .eln file (a ZIP that opens without ChemEdit). Made on a computer when an experiment has changed; the last 5 are kept, older ones go to the trash. The copies lie in this vault: for safety against a lost disk, sync or copy that folder to another place.')
+            .addDropdown(d => d.addOptions(BACKUPS).setValue(String(ust.backupEvery ?? 'off')).onChange(async (v) => { ust.backupEvery = v; await this.plugin.saveSettings(); void backupIfDue(this.plugin.uni); }))
+            .addText(t => t.setPlaceholder('ChemEdit backups').setValue(String(ust.backupFolder ?? '')).onChange(async (v) => { ust.backupFolder = v.trim().replace(/^\/+|\/+$/g, ''); await this.plugin.saveSettings(); }))
+            .addButton(b => b.setButtonText('Back up now').onClick(() => { void backupNow(this.plugin.uni); }));
         new Setting(labSec).setName('Use list files as inventory').setDesc('A .csv, .xlsx or .dwar file in the inventory or compounds folder is shown there as one searchable list (text, structure, formula, mass) and offered while you type a reagent. The file is only read. Off: such files are ignored.')
             .addToggle(t => t.setValue(ust.stockLists !== false).onChange(async (v) => { ust.stockLists = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Experiments as folder notes').setDesc('New experiments become ELN/EXP-001/EXP-001.md; their photos and files go into that folder.').addToggle(t => t.setValue(!!ust.elnFolderNotes).onChange(async (v) => { ust.elnFolderNotes = v; await this.plugin.saveSettings(); }));
@@ -241,10 +265,14 @@ export class ChemEditSettingTab extends PluginSettingTab {
 
         new Setting(renderSec).setName('Force SmilesDrawer for all formats').setDesc('Converts non-SMILES formats (like .cdxml) to SMILES in the background and renders them uniformly with SmilesDrawer.').addToggle(toggle => toggle.setValue(this.plugin.settings.forceSmilesDrawerForAll).onChange(async (value) => { this.plugin.settings.forceSmilesDrawerForAll = value; await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); }));
         
-        new Setting(renderSec).setName('Chemical drawing style (Ketcher)').setDesc('Applies professional publication formatting to your structures.').addDropdown(drop => drop.addOption('default', 'Default (Ketcher)').addOption('acs1996', 'ACS 1996').addOption('totalsynthesis', 'Total Synthesis (Bold & Large)').addOption('rsc', 'RSC (Royal Society of Chemistry)').addOption('wiley', 'Wiley').setValue(this.plugin.settings.drawingStyle).onChange(async (v) => { this.plugin.settings.drawingStyle = v; await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); }));
+        new Setting(renderSec).setName('Drawing style').setDesc('Line widths, wedges, label size and double-bond spacing of the journal style sheets, in notes, exports and CDXML. ChemDraw files keep their own style. Reopen a note to see the change.').addDropdown(drop => drop.addOption('default', 'Default (Ketcher)').addOptions(Object.fromEntries(Object.entries(JOURNAL_STYLES).map(([id, j]) => [id, j.label]))).setValue(this.plugin.settings.drawingStyle).onChange(async (v) => { this.plugin.settings.drawingStyle = v; setJournalStyle(v); await this.plugin.saveSettings(); this.plugin.renderer.renderCache.clear(); this.plugin.renderer.rebootHeadlessKetcher(); }));
         
         const themeOptions = { 'light': 'Light', 'dark': 'Dark', 'oldschool': 'Oldschool (B&W)', 'solarized': 'Solarized Light', 'solarized-dark': 'Solarized Dark', 'matrix': 'Matrix', 'cyberpunk': 'Cyberpunk' };
-        new Setting(renderSec).setName('Themes').setDesc('Light and Dark mode rendering themes.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.lightTheme).onChange(async (value) => { this.plugin.settings.lightTheme = value; await this.plugin.saveSettings(); })).addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.darkTheme).onChange(async (value) => { this.plugin.settings.darkTheme = value; await this.plugin.saveSettings(); }));
+        new Setting(renderSec).setName('Position of drawings').setDesc('Where a drawing stands in a note.').addDropdown(d => d.addOptions({ left: 'Left', center: 'Centre' }).setValue(this.plugin.settings.drawingPosition).onChange(async (v) => { this.plugin.settings.drawingPosition = v as 'left' | 'center'; await this.plugin.saveSettings(); this.plugin.refreshNotes(); }));
+        new Setting(renderSec).setName('Dark drawing window').setDesc('With a dark Obsidian theme, Ketcher is dark too. Colours are shown a little differently while you draw; the saved drawing is the same.').addToggle(t => t.setValue(this.plugin.settings.darkEditor).onChange(async (v) => { this.plugin.settings.darkEditor = v; await this.plugin.saveSettings(); }));
+        new Setting(renderSec).setName('Colours in a light theme').setDesc('Colours of SMILES drawings.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.lightTheme).onChange(async (value) => { this.plugin.settings.lightTheme = value; await this.plugin.saveSettings(); this.plugin.refreshNotes(); }));
+        new Setting(renderSec).setName('Colours in a dark theme').setDesc('A choice that cannot be read on a dark page is shown in its light version.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.darkTheme).onChange(async (value) => { this.plugin.settings.darkTheme = value; await this.plugin.saveSettings(); this.plugin.refreshNotes(); }));
+        new Setting(renderSec).setName('Draw button in notes').setDesc('A hexagon at the top right of every note. Useful when the left bar of Obsidian is hidden.').addToggle(t => t.setValue(this.plugin.settings.headerButton).onChange(async (v) => { this.plugin.settings.headerButton = v; await this.plugin.saveSettings(); this.plugin.updateHeaderButtons(); }));
 
         const pasteSec = this.createAccordion(containerEl, "Smart paste & inline embeds", "📋");
         new Setting(pasteSec).setName('Auto-format pasted SMILES').addToggle(toggle => toggle.setValue(this.plugin.settings.smartPasteSmiles).onChange(async (value) => { this.plugin.settings.smartPasteSmiles = value; await this.plugin.saveSettings(); }));
@@ -258,6 +286,15 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(iconSec).setName('Show "Create blank ELN" icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showElnRibbonIcon).onChange(async (value) => { this.plugin.settings.showElnRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
         new Setting(iconSec).setName('Show "Take photo/TLC" icons').addToggle(toggle => toggle.setValue(this.plugin.settings.showMediaRibbonIcons).onChange(async (value) => { this.plugin.settings.showMediaRibbonIcons = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
         new Setting(iconSec).setName('Show Chem Navigator icon').addToggle(toggle => toggle.setValue(this.plugin.settings.showNavigatorRibbonIcon).onChange(async (value) => { this.plugin.settings.showNavigatorRibbonIcon = value; await this.plugin.saveSettings(); this.plugin.refreshRibbonIcons(); }));
+
+        if (this.plugin.settings.simpleMode) {
+            containerEl.querySelectorAll('.chemedit-settings-section').forEach((el) => {
+                if (el.querySelector('.setting-item:not(.chemedit-hidden)')) el.setAttribute('open', ''); else el.addClass('chemedit-hidden');
+                el.querySelectorAll('.chemedit-settings-section-body > :not(.setting-item)').forEach((x) => x.addClass('chemedit-hidden'));
+            });
+            host = null; return;
+        }
+        host = null;
 
         new Setting(containerEl).setName('Danger zone').setHeading();
         new Setting(containerEl)

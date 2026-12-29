@@ -7,7 +7,8 @@ import { App, MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, M
 import { ChemDataEngine } from './ChemDataEngine';
 import { molFromOCL } from './NmrMol';
 import { predictNmr, acsText, spectrumSvg, SOLVENTS, solventOf, carbonMHz, NmrPrediction, Nucleus, PredSignal, multipletRange, spectrumRange } from './NmrSpectrum';
-import { setSvg, getMarkdownViewForPath } from './utils';
+import { setSvg, getMarkdownViewForPath, sameBlock } from './utils';
+import { insertAfterBlock as insertAfter, writeBlockOptions as writeOptions } from './universal/plugin/blockopts';
 
 const MHZ = [300, 400, 500, 600];
 const SVG_ID = () => `cenmr${Math.random().toString(36).slice(2, 8)}`;
@@ -77,41 +78,17 @@ function parseOptions(src: string): { opts: Record<string, string>, rest: string
     return { opts, rest: rest.join('\n').trim() };
 }
 
-/** Rewrite option lines inside this code block in the source note. */
-async function writeOptions(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, set: Record<string, string>) {
-    const info = ctx.getSectionInfo(el);
-    const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
-    if (!info || !(file instanceof TFile)) return;
-    await app.vault.process(file, (data) => {
-        const lines = data.split('\n');
-        for (const [k, v] of Object.entries(set)) {
-            let done = false;
-            for (let i = info.lineStart + 1; i < info.lineEnd; i++) {
-                if (new RegExp(`^${k}\\s*:`, 'i').test(lines[i])) { lines[i] = `${k}: ${v}`; done = true; break; }
-            }
-            if (!done) { lines.splice(info.lineEnd, 0, `${k}: ${v}`); info.lineEnd++; }
-        }
-        return lines.join('\n');
-    });
-}
-
 /** Insert text right after this code block (editor if open, otherwise the file). */
 async function insertAfterBlock(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, text: string): Promise<boolean> {
     const info = ctx.getSectionInfo(el);
     if (!info) return false;
     const view: MarkdownView | null = getMarkdownViewForPath(app, ctx.sourcePath);
     if (view && view.getMode() === 'source') {
+        if (!sameBlock(view, ctx, info)) return false;
         view.editor.replaceRange(`\n${text}\n`, { line: info.lineEnd, ch: view.editor.getLine(info.lineEnd).length });
         return true;
     }
-    const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
-    if (!(file instanceof TFile)) return false;
-    await app.vault.process(file, (data) => {
-        const lines = data.split('\n');
-        lines.splice(info.lineEnd + 1, 0, '', text);
-        return lines.join('\n');
-    });
-    return true;
+    return insertAfter(app, el, ctx, text);
 }
 
 // ---------------------------------------------------------------------------

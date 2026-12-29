@@ -1,14 +1,16 @@
 // SharedEln.ts
 import { isLocked } from './universal/chem/elnlock';
+import { askOnline } from './universal/plugin/net';
+import { parseAny, computeProperties } from './universal/chem/index';
 import { lockedNotice } from './universal/plugin/elnguard';
-import { App, Modal, Notice, requestUrl, MarkdownView, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
+import { App, Modal, Notice, MarkdownView, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
-import { setHtml, getMarkdownViewForPath } from './utils';
+import { createFile, setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 import { showChemicalContextMenu } from './SharedContextMenu';
 
 // ------------------------------------------------------------------
-// OFFLINE MOLECULAR WEIGHT CALCULATOR (OpenChemLib Primary + Ketcher + Web Fallback)
+// OFFLINE MOLECULAR WEIGHT CALCULATOR (OpenChemLib, then Ketcher, then ChemEdit's own engine)
 // ------------------------------------------------------------------
 export async function calculateMwOffline(smiles: string, plugin?: any): Promise<{ mw: number, formula: string }> {
     try {
@@ -68,7 +70,7 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
                             }
                         }
                     } catch(e) {
-                        console.warn("ChemEdit: Headless MW calculation failed, falling back to Web.", e);
+                        console.warn("ChemEdit: Headless MW calculation failed, falling back to ChemEdit's engine.", e);
                     } finally {
                         plugin.isProcessingHeadless = false; // ALWAYS Release Lock
                         // Trigger queue processing if SVGs piled up while we were calculating
@@ -80,51 +82,13 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
             }
         }
 
-        // the structure leaves this computer only if the user allows it
-        if (plugin?.settings?.onlineLookup === false) return fallbackMW(smiles);
-
-        // 4. Web Fallback 1: NCI Cactus
-        try {
-            const mwRes = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(sForMw)}/mw`);
-            const formulaRes = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(sForMw)}/formula`);
-            if (mwRes.status === 200 && formulaRes.status === 200) {
-                return { mw: parseFloat(mwRes.text), formula: formulaRes.text.trim() };
-            }
-        } catch (e) {}
-
-        // 5. Web Fallback 2: PubChem
-        try {
-            const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(sForMw)}/property/MolecularWeight,MolecularFormula/JSON`);
-            if (res.status === 200) {
-                const p = res.json.PropertyTable.Properties[0];
-                return { mw: parseFloat(p.MolecularWeight), formula: p.MolecularFormula };
-            }
-        } catch(e) {}
-
     } catch(e) {}
-    
-    // 6. Absolute text-based fallback
-    return fallbackMW(smiles);
-}
 
-export function fallbackMW(smiles: string) {
-    let mw = 0;
-    // Explicitly grab standard elements including metals to prevent regex grouping errors
-    const els = smiles.match(/(Cl|Br|Na|Mg|Ca|Fe|Pd|Si|Se|Te|Zn|Cu|Ni|Co|Mn|Cr|V|Ti|Sc|K|Li|B|C|N|O|F|P|S|I|c|n|o|p|s)/g);
-    if (els) {
-         const masses: Record<string, number> = {
-            'C':12.011, 'c':12.011, 'N':14.007, 'n':14.007, 'O':15.999, 'o':15.999, 
-            'S':32.065, 's':32.065, 'P':30.974, 'p':30.974, 'F':18.998, 
-            'Cl':35.45, 'Br':79.904, 'I':126.90, 'B':10.81,
-            'Pd':106.42, 'Fe':55.845, 'K':39.098, 'Na':22.99, 'Mg':24.305, 'Ca':40.078
-         };
-         els.forEach(e => {
-             if (masses[e]) mw += masses[e];
-             else if (masses[e.toUpperCase()]) mw += masses[e.toUpperCase()];
-         });
-         mw += els.length * 1.008; // Rough fallback estimate of 1H per heavy atom
-         return { mw, formula: "Est." };
-    }
+    // 4. ChemEdit's own engine. No website is asked, and a mass is never guessed: 0 means "not known".
+    try {
+        const p = computeProperties(parseAny(smiles.split(' |')[0].trim(), 'smiles'), 'all');
+        if (p && p.mw > 0) return { mw: p.mw, formula: p.formula };
+    } catch(e) {}
     return { mw: 0, formula: "Unknown" };
 }
 
@@ -182,7 +146,7 @@ export async function addCompoundToLibrary(plugin: any, name: string, smiles: st
         let file = plugin.app.vault.getAbstractFileByPath(path);
         if (!file) {
             const header = `# Compound Library\n\n| Name | SMILES |\n|---|---|\n`;
-            file = await plugin.app.vault.create(path, header);
+            file = await createFile(plugin.app, path, header);
         }
         if (file instanceof TFile) {
             const content = await plugin.app.vault.read(file);
@@ -350,7 +314,7 @@ export class SharedElnRenderer {
 
             data = ElnCalculator.calculate(data);
 
-            const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+            const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
             const currentFile = view ? view.file : null;
             const expCode = data.code || (currentFile ? currentFile.basename : "EXP");
             const filePrefix = expCode ? `${expCode.replace(/[/\\?%*:|"<>]/g, '-')}_` : "";
@@ -398,6 +362,7 @@ export class SharedElnRenderer {
                             const scrollInfo = view.editor.getScrollInfo();
                             const cursor = view.editor.getCursor();
                             
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -477,7 +442,7 @@ export class SharedElnRenderer {
                 } else {
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
-                    if (info) editor.replaceRange(`\n${text}\n`, { line: info.lineEnd + 1, ch: 0 });
+                    if (info && sameBlock(view, ctx, info)) editor.replaceRange(`\n${text}\n`, { line: info.lineEnd + 1, ch: 0 });
                 }
             };
 
@@ -546,6 +511,7 @@ export class SharedElnRenderer {
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     if (!info) return;
+                    if (!sameBlock(view, ctx, info)) return;
                     const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                     try { const yamlObj = parseYaml(blockText); mutate(yamlObj); view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0}); } catch (err) {}
                 };
@@ -649,6 +615,7 @@ export class SharedElnRenderer {
                 if (info) {
                     new ElnMetaEditorModal(this.plugin.app, this.plugin, data, async (updatedYamlObj, shouldRename) => {
                         const newYaml = stringifyYaml(updatedYamlObj);
+                        if (!sameBlock(view, ctx, info, true)) return;
                         view.editor.replaceRange(`\`\`\`eln\n${newYaml}\`\`\``, {line: info.lineStart, ch: 0}, {line: info.lineEnd, ch: view.editor.getLine(info.lineEnd).length});
                         
                         if (shouldRename && currentFile && updatedYamlObj.code) {
@@ -832,7 +799,7 @@ export class SharedElnRenderer {
 
                 parent.addEventListener('dblclick', (e) => {
                     e.stopPropagation();
-                    const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                    const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     if (!view || !info) return;
@@ -840,6 +807,7 @@ export class SharedElnRenderer {
                     // FINALLY, CALL THE NEW SAFE API TO FIX THE CRASH!
                     this.plugin.api.ketcher.openEditor(smiles || "", "smiles", (newData: string, isFile: boolean, newFormat: string) => {
                         if (newFormat === "ket") { new Notice("ELN tables only support SMILES."); return; }
+                        if (!sameBlock(view, ctx, info)) return;
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
                             const yamlObj = parseYaml(blockText);
@@ -887,7 +855,7 @@ export class SharedElnRenderer {
                             if (otherRSmi === currReactantSmi && otherPSmi === currProductSmi) {
                                 matchRows.push({
                                     file: f,
-                                    code: otherData.code || f.basename,
+                                    code: otherData.code || (f as TFile).basename,
                                     yield: parseFloat(otherData.products[0].yield) || 0,
                                     yieldStr: otherData.products[0].yield ? `${otherData.products[0].yield}%` : 'N/A',
                                     scale: otherData.reactants[0].mass ? `${otherData.reactants[0].mass} mg` : '-',
@@ -1139,7 +1107,7 @@ ${analyticalDataStr}`;
     }
 
     try {
-        const newFile = await app.vault.create(finalPath, template);
+        const newFile = await createFile(app, finalPath, template);
         app.workspace.getLeaf(false).openFile(newFile);
         new Notice(`Created new experiment: ${newFile.basename}`);
     } catch(e: any) {
@@ -1274,7 +1242,7 @@ date: ${moment().format("YYYY-MM-DD")}
 \`\`\`eln\n${newYaml}\`\`\`\n\n${currentSections}`;
 
             try {
-                const newFile = await this.plugin.app.vault.create(newPath, template);
+                const newFile = await createFile(this.plugin.app, newPath, template);
                 this.plugin.app.workspace.getLeaf(false).openFile(newFile);
                 new Notice(`Experiment cloned to ${newFile.basename}`);
             } catch(e: any) { new Notice(`Error cloning: ${e.message}`); }
@@ -1303,15 +1271,15 @@ export class ElnMetaEditorModal extends Modal {
 
     async fetchSmilesFromName(name: string): Promise<string> {
         try {
-            const opsin = await requestUrl(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(name)}.smi`);
+            const opsin = await askOnline(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(name)}.smi`);
             if (opsin.status === 200) return opsin.text.trim();
         } catch (e) {}
         try {
-            const cactus = await requestUrl(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(name)}/smiles`);
+            const cactus = await askOnline(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(name)}/smiles`);
             if (cactus.status === 200) return cactus.text.trim();
         } catch (e) {}
         try {
-            const pubchem = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(name)}/property/IsomericSMILES/JSON`);
+            const pubchem = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(name)}/property/IsomericSMILES/JSON`);
             if (pubchem.status === 200) return pubchem.json.PropertyTable.Properties[0].IsomericSMILES;
         } catch (e) {}
         return "";
@@ -1463,15 +1431,15 @@ export class ElnMetaEditorModal extends Modal {
                 const online = this.plugin.settings.onlineLookup;
                 if (online && !item.name) {
                     try {
-                        const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/property/Title/JSON`);
+                        const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/property/Title/JSON`);
                         if (res.status === 200) item.name = res.json.PropertyTable.Properties[0].Title;
                     } catch(e) {}
                 }
                 if (online) try {
-                    const cidRes = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/cids/JSON`);
+                    const cidRes = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/cids/JSON`);
                     if (cidRes.status === 200) {
                         const cid = cidRes.json.IdentifierList.CID[0];
-                        const ghsRes = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON?heading=GHS+Classification`);
+                        const ghsRes = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON?heading=GHS+Classification`);
                         const str = JSON.stringify(ghsRes.json);
                         const emojis: string[] = [];
                         if (str.includes("GHS01")) emojis.push("💣"); if (str.includes("GHS02")) emojis.push("🔥");

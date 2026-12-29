@@ -1,6 +1,6 @@
 // AnalyticalEln.ts
 import { App, MarkdownView, Notice, parseYaml, stringifyYaml } from 'obsidian';
-import { setHtml, getMarkdownViewForPath } from './utils';
+import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class AnalyticalCalculator {
     static calculate(data: any) {
@@ -377,6 +377,7 @@ export class AnalyticalElnRenderer {
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -413,11 +414,12 @@ export class AnalyticalElnRenderer {
                     const idx = parseInt(elNode.dataset.idx || '0', 10);
                     const currentState = elNode.dataset.state === 'true';
 
-                    const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                    const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                     let info = ctx.getSectionInfo(el);
                     if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                     
                     if (view && info) {
+                        if (!sameBlock(view, ctx, info)) return;
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
                             let yamlObj = parseYaml(blockText);

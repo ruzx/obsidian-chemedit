@@ -1,5 +1,6 @@
 // SharedContextMenu.ts
-import { Menu, Notice, requestUrl } from 'obsidian';
+import { Menu, Notice } from 'obsidian';
+import { askOnline, openOnline } from './universal/plugin/net';
 import { AddToLibraryModal, addCompoundToLibrary, calculateMwOffline } from './SharedEln';
 import { addCompoundToLibrary as addCompoundToDatabase } from './SharedBase';
 import { ChemDataEngine } from './ChemDataEngine';
@@ -57,7 +58,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
         item.setTitle("Copy IUPAC Name (Web)").setIcon("whole-word").onClick(async () => {
             try {
                 new Notice("Fetching IUPAC name...");
-                const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/IUPACName/JSON`);
+                const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/IUPACName/JSON`);
                 
                 if (res.status === 200) { 
                     const iupac = res.json.PropertyTable.Properties[0].IUPACName;
@@ -71,31 +72,21 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
     });
 
     menu.addItem((item) => {
-        item.setTitle("Copy MW & Formula (Web/Offline)").setIcon("info").onClick(async () => {
+        item.setTitle("Copy MW & Formula").setIcon("info").onClick(async () => {
             try {
                 // 1. Try instantaneous OpenChemLib calculation
                 const offlineProps = ChemDataEngine.getPropertiesFromSmiles(smiles);
                 if (offlineProps && offlineProps.mw > 0) {
                     await navigator.clipboard.writeText(`Formula: ${offlineProps.formula}, MW: ${offlineProps.mw.toFixed(2)}`); 
-                    new Notice("Properties copied (Offline)!"); 
+                    new Notice("Properties copied"); 
                 } else {
-                    // 2. Try PubChem Web Fetch
-                    const online = plugin.settings?.onlineLookup !== false;
-                    if (online) new Notice("Fetching from Web...");
-                    const res = online ? await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/MolecularWeight,MolecularFormula/JSON`) : null;
-                    if (res?.status === 200) { 
-                        const p = res.json.PropertyTable.Properties[0];
-                        await navigator.clipboard.writeText(`Formula: ${p.MolecularFormula}, MW: ${p.MolecularWeight}`); 
-                        new Notice("Properties copied (Web)!"); 
+                    // 2. Ketcher, then ChemEdit's own engine
+                    const props = await calculateMwOffline(smiles, plugin);
+                    if (props && props.mw > 0) {
+                        await navigator.clipboard.writeText(`Formula: ${props.formula}, MW: ${props.mw.toFixed(2)}`); 
+                        new Notice(`Copied: Formula: ${props.formula}, MW: ${props.mw.toFixed(2)}`); 
                     } else {
-                        // 3. Absolute Fallback to regex counting
-                        const props = await calculateMwOffline(smiles, plugin);
-                        if (props && props.mw > 0) {
-                            await navigator.clipboard.writeText(`Formula: ${props.formula}, MW: ${props.mw.toFixed(2)}`); 
-                            new Notice(`Copied: Formula: ${props.formula}, MW: ${props.mw.toFixed(2)}`); 
-                        } else {
-                            new Notice("Properties not found.");
-                        }
+                        new Notice("Properties not found.");
                     }
                 }
             } catch(err) { new Notice("Error fetching properties."); }
@@ -131,7 +122,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
         menu.addItem((item) => {
             item.setTitle(`${name} (Web)`).setIcon(icon).onClick(() => {
                 const url = urlTemplate.replace(/\{\{smiles\}\}/gi, encodeURIComponent(smiles));
-                window.open(url, '_blank');
+                openOnline(url);
             });
         });
     };

@@ -7,7 +7,9 @@ import type ChemEditPlugin from './main';
 import { KetcherModal } from './KetcherModal';
 import { drawOwn, editCdxCopy, saveStructureFile } from './ChemDrawFiles';
 import { parseAny } from './universal/chem/index';
-import { namespaceSvgIds, createErrorCard, createRoot, extractDataFromSvg, getKetcherStyleSettings, parseSvg, setHtml, setSvg, makeSvgThemeAware } from './utils';
+import { JOURNAL_STYLES, journalStyle } from './universal/chem/journals';
+import { parseEmbedSize } from './universal/attach/inbox';
+import { inkOfNote, drawingClass, readableTheme, namespaceSvgIds, createErrorCard, createRoot, extractDataFromSvg, getKetcherStyleSettings, parseSvg, setHtml, setSvg, uniqueIds, makeSvgThemeAware, getMarkdownViewForPath, sameBlock } from './utils';
 import { MarkdownView, TFile, Notice } from 'obsidian';
 
 // ============================================================================
@@ -46,6 +48,17 @@ class LRUCache<K, V> {
 // ============================================================================
 // MAIN RENDERER
 // ============================================================================
+/** Size of a drawing asked for with ![[file|WIDTHxHEIGHT]]: it fills this box, never wider than the note. */
+function fitEmbed(card: HTMLElement, w?: number, h?: number) {
+    const svg = card.querySelector('svg');
+    if (!svg || (!w && !h)) return;
+    if (!svg.getAttribute('viewBox')) { const sw = parseFloat(svg.getAttribute('width') ?? ''), sh = parseFloat(svg.getAttribute('height') ?? ''); if (sw && sh) svg.setAttribute('viewBox', `0 0 ${sw} ${sh}`); }
+    svg.removeAttribute('width'); svg.removeAttribute('height');
+    card.addClass('chem-embed-sized');
+    card.setCssStyles({ boxSizing: 'border-box', maxWidth: '100%', width: w ? `${w}px` : 'fit-content', ...(h ? { height: `${h}px` } : {}) });
+    svg.setCssStyles({ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '100%', width: w ? '100%' : 'auto', height: h ? '100%' : 'auto' });
+}
+
 export class ChemRenderer {
     plugin: ChemEditPlugin;
     
@@ -60,6 +73,9 @@ export class ChemRenderer {
     // prevents the "teleportation" bug where appending an existing node moves it from its old location.
     public renderCache = new LRUCache<string, HTMLElement | SVGElement>(300);
 
+    private shownTheme = '';
+    clearCache() { this.renderCache.clear(); }
+
     constructor(plugin: ChemEditPlugin) {
         this.plugin = plugin;
         this.hiddenKetcherContainer = createDiv();
@@ -68,7 +84,11 @@ export class ChemRenderer {
         document.body.appendChild(this.hiddenKetcherContainer);
         
         // Clear cache if theme changes so SVGs redraw with correct colors
-        this.plugin.registerEvent(this.plugin.app.workspace.on('css-change', () => this.renderCache.clear()));
+        this.plugin.registerEvent(this.plugin.app.workspace.on('css-change', () => {
+            const theme = readableTheme(this.plugin.settings); this.renderCache.clear();
+            if (theme !== this.shownTheme) { this.shownTheme = theme; this.plugin.refreshNotes(); } // light <-> dark: white bonds on a white page
+        }));
+        this.shownTheme = readableTheme(this.plugin.settings);
     }
 
     destroy() {
@@ -154,7 +174,7 @@ export class ChemRenderer {
 
             const w = task.w ? task.w : (task.isInline ? this.plugin.settings.inlineWidth : this.plugin.settings.width); 
             const h = task.h ? task.h : (task.isInline ? this.plugin.settings.inlineHeight : this.plugin.settings.height);
-            const theme = document.body.hasClass("theme-dark") ? this.plugin.settings.darkTheme : this.plugin.settings.lightTheme;
+            const theme = readableTheme(this.plugin.settings);
 
             // --- FEATURE: FORCE SMILESDRAWER RENDERING ---
             if (this.plugin.settings.forceSmilesDrawerForAll) {
@@ -162,7 +182,7 @@ export class ChemRenderer {
                     await this.headlessKetcher.setMolecule(renderData);
                     const smiles = await this.headlessKetcher.getSmiles();
                     if (smiles) {
-                        const resultEl = await this.renderWithSmilesDrawer(smiles, w, h, theme, task.isInline);
+                        const resultEl = uniqueIds(await this.renderWithSmilesDrawer(smiles, w, h, theme, task.isInline));
                         if (resultEl && !resultEl.hasClass('chemedit-error-card')) {
                             const cacheKey = `${task.data}_${task.format}_${w}_${h}_${theme}`;
                             this.renderCache.set(cacheKey, resultEl.cloneNode(true) as HTMLElement);
@@ -180,11 +200,11 @@ export class ChemRenderer {
             // --- DEFAULT LOGIC: GENERATE SVG VIA KETCHER ---
             let img;
             try { 
-                img = await this.headlessKetcher.generateImage(renderData, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...ChemRenderer.ACS_INDIGO_OPTS }); 
+                img = await this.headlessKetcher.generateImage(renderData, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...this.indigoOpts() }); 
             } catch (err) { 
                 await this.headlessKetcher.setMolecule(renderData); 
                 const ket = await this.headlessKetcher.getKet(); 
-                img = await this.headlessKetcher.generateImage(ket, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...ChemRenderer.ACS_INDIGO_OPTS }); 
+                img = await this.headlessKetcher.generateImage(ket, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...this.indigoOpts() }); 
             }
             
             let svgText = "";
@@ -259,23 +279,33 @@ export class ChemRenderer {
     // ========================================================================
     /** ChemDraw "ACS Document 1996" scale in px (same mapping as the Universal plugin: 14.4 pt bond -> 24 px). */
     static readonly ACS_BOND_PX = 24;
-    /** Indigo render options for image export, ACS 1996 proportions in px (24 px bond, 1 px line, 15 px label, 10 px sub-label). */
-    static readonly ACS_INDIGO_OPTS: any = {
-        'bond-length': 23.2, 'bond-length-unit': 'px',
-        'render-bond-thickness': 1, 'render-bond-thickness-unit': 'px',
-        'render-font-size': 15, 'render-font-size-unit': 'px',
-        'render-font-size-sub': 10, 'render-font-size-sub-unit': 'px',
-        'render-stereo-bond-width': 2.8, 'render-stereo-bond-width-unit': 'px',
-        'render-hash-spacing': 1.5, 'render-hash-spacing-unit': 'px',
-    };
+    /** How the chosen drawing style differs from ACS, for the same bond length on the screen (ACS = 1). */
+    private styleFactors() {
+        const j = journalStyle(), acs = JOURNAL_STYLES.acs1996.style;
+        const k = (a: number, b: number) => (a / j.bondLength) / (b / acs.bondLength);
+        return { line: k(j.lineWidth, acs.lineWidth), bold: k(j.boldWidth, acs.boldWidth), hash: k(j.hashSpacing, acs.hashSpacing), label: k(j.labelSize, acs.labelSize), spacing: j.bondSpacing };
+    }
+    /** Indigo render options in px: 24 px bond; for ACS a 1 px line, 15 px label and 10 px sub-label. */
+    private indigoOpts(): any {
+        const f = this.styleFactors(), n = (v: number) => +v.toFixed(2);
+        return {
+            'bond-length': 23.2, 'bond-length-unit': 'px',
+            'render-bond-thickness': n(Math.max(0.8, f.line)), 'render-bond-thickness-unit': 'px',
+            'render-font-size': n(15 * f.label), 'render-font-size-unit': 'px',
+            'render-font-size-sub': n(10 * f.label), 'render-font-size-sub-unit': 'px',
+            'render-stereo-bond-width': n(2.8 * f.bold), 'render-stereo-bond-width-unit': 'px',
+            'render-hash-spacing': n(1.5 * f.hash), 'render-hash-spacing-unit': 'px',
+        };
+    }
 
     /** smiles-drawer options at ACS scale. `mult` is the user size multiplier (1 = ACS). */
     private acsSmilesOptions(mult: number): any {
         const bl = ChemRenderer.ACS_BOND_PX;
+        const f = this.styleFactors();
         return {
-            bondLength: bl * mult, bondSpacing: 0.18 * bl * mult, bondThickness: Math.max(0.8, 1.0 * mult),
+            bondLength: bl * mult, bondSpacing: (f.spacing / 100) * bl * mult, bondThickness: Math.max(0.8, f.line * mult),
             // smiles-drawer font sizes are in pt: 11.25 pt = 15 px (ACS label is 10 pt = 16.7 px; 15 px sits better beside Obsidian text).
-            fontSizeLarge: 11.25 * mult, fontSizeSmall: 7.5 * mult, padding: 6 * mult,
+            fontSizeLarge: 11.25 * f.label * mult, fontSizeSmall: 7.5 * f.label * mult, padding: 6 * mult,
             compactDrawing: false, scale: 1,
         };
     }
@@ -320,6 +350,7 @@ export class ChemRenderer {
                 const rxnDrawer = new Smi.ReactionDrawer({ scale: 1, fontSize: mo.fontSizeLarge * 0.8 * 4 / 3 }, mo);
                 const drawn = rxnDrawer.draw(reaction, svg, theme) || svg;
                 this.applyNaturalSizing(drawn, isFit ? w : undefined, isFit ? h : undefined);
+                inkOfNote(drawn, theme);
                 container.appendChild(drawn);
                 container.addClass('is-reaction');
             } else {
@@ -329,6 +360,7 @@ export class ChemRenderer {
                     const drawer = new Smi.SvgDrawer(mo);
                     const drawn = drawer.draw(tree, svg, theme) || svg;
                     this.applyNaturalSizing(drawn, isFit ? w : undefined, isFit ? h : undefined);
+                    inkOfNote(drawn, theme);
                     container.appendChild(drawn);
                 } else {
                     // High-DPI canvas: draw at 2x and scale down with CSS (natural size = canvas size)
@@ -356,17 +388,17 @@ export class ChemRenderer {
         
         const w = overrideW ? overrideW : (isInline ? this.plugin.settings.inlineWidth : this.plugin.settings.width); 
         const h = overrideH ? overrideH : (isInline ? this.plugin.settings.inlineHeight : this.plugin.settings.height); 
-        const theme = document.body.hasClass("theme-dark") ? this.plugin.settings.darkTheme : this.plugin.settings.lightTheme; 
+        const theme = readableTheme(this.plugin.settings); 
         
         // --- 1. CHECK LRU CACHE ---
         const cacheKey = `${cleanData}_${normalizedFormat}_${w}_${h}_${theme}${this.plugin.settings.chemdrawLook ? '_own' : ''}`;
         const cached = this.renderCache.get(cacheKey);
-        if (cached) return cached.cloneNode(true) as HTMLElement;
+        if (cached) return uniqueIds(cached.cloneNode(true) as HTMLElement);
 
         // --- 2. RENDER (Cache Miss) ---
         try {
             if (normalizedFormat === 'smiles' || normalizedFormat === 'eln') {
-                const resultEl = await this.renderWithSmilesDrawer(cleanData, w, h, theme, isInline);
+                const resultEl = uniqueIds(await this.renderWithSmilesDrawer(cleanData, w, h, theme, isInline));
                 if (resultEl && !resultEl.hasClass('chemedit-error-card')) {
                     this.renderCache.set(cacheKey, resultEl.cloneNode(true) as HTMLElement);
                 }
@@ -403,10 +435,11 @@ export class ChemRenderer {
         wrapper.addEventListener("dblclick", (e) => {
             e.stopPropagation();
             if (isGridItem) { new Notice("Cannot inline-edit grids yet. Edit code block manually."); return; }
-            const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView); if (!view) return; const info = ctx.getSectionInfo(el.parentElement || el);
+            const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath); if (!view) return; const info = ctx.getSectionInfo(el.parentElement || el);
             new KetcherModal(this.plugin, smiles, "smiles", (newData, isFile, newFormat) => {
                 const editor = view.editor;
                 if (info) {
+                    if (!sameBlock(view, ctx, info, true)) { void navigator.clipboard.writeText(newData); new Notice("Copied to clipboard!"); return; }
                     if (isFile) { editor.replaceRange(`!${newData}\n`, { line: info.lineStart, ch: 0 }, { line: info.lineEnd, ch: editor.getLine(info.lineEnd).length }); } 
                     else { const finalFormat = newFormat || "smiles"; editor.replaceRange(`\`\`\`${finalFormat}\n${newData}\n\`\`\``, { line: info.lineStart, ch: 0 }, { line: info.lineEnd, ch: editor.getLine(info.lineEnd).length }); }
                 }
@@ -467,7 +500,7 @@ export class ChemRenderer {
     }
 
     async processFileCodeblock(source: string, el: HTMLElement, ctx: any, defaultFormat: string) {
-        const wrapper = createDiv(); wrapper.setCssStyles({ cursor: "pointer", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", textAlign: "center", display: "block", margin: "10px 0", backgroundColor: "var(--background-primary)" }); setHtml(wrapper, `<span class="color-text-muted">Loading preview...</span>`); el.appendChild(wrapper);
+        const wrapper = createDiv(); wrapper.setCssStyles({ cursor: "pointer", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", display: "block", margin: "10px 0", backgroundColor: "var(--background-primary)" }); wrapper.addClass('chemedit-filedrawing', drawingClass(this.plugin.settings.drawingPosition)); setHtml(wrapper, `<span class="color-text-muted">Loading preview...</span>`); el.appendChild(wrapper);
         const rawData = source.trim(); const bracketMatch = rawData.match(/\[\[(.*?)\]\]/); let filenameToSearch = "";
         if (bracketMatch && bracketMatch[1]) filenameToSearch = bracketMatch[1]; else { const hasExt = this.plugin.getSupportedExts().some(ext => rawData.toLowerCase().endsWith(`.${ext}`)); if (hasExt) filenameToSearch = rawData; }
 
@@ -498,10 +531,11 @@ export class ChemRenderer {
         wrapper.title = `Double-click to edit structure`;
         window.requestAnimationFrame(async () => { const previewEl = await this.renderMoleculeToPreview(source, defaultFormat, false); wrapper.empty();  if (previewEl) wrapper.appendChild(previewEl); else wrapper.appendChild(createErrorCard("Invalid chemical format")); });
         wrapper.addEventListener("dblclick", async (e) => {
-            e.stopPropagation(); const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView); if (!view) return; const info = ctx.getSectionInfo(el);
+            e.stopPropagation(); const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath); if (!view) return; const info = ctx.getSectionInfo(el);
             new KetcherModal(this.plugin, source, defaultFormat, (newData, isFile, newFormat) => {
                 const editor = view.editor;
                 if (info) {
+                    if (!sameBlock(view, ctx, info, true)) { void navigator.clipboard.writeText(newData); new Notice("Copied to clipboard!"); return; }
                     if (isFile) { editor.replaceRange(`!${newData}\n`, { line: info.lineStart, ch: 0 }, { line: info.lineEnd, ch: editor.getLine(info.lineEnd).length }); } 
                     else { const finalFormat = newFormat || defaultFormat; editor.replaceRange(`\`\`\`${finalFormat}\n${newData}\n\`\`\``, { line: info.lineStart, ch: 0 }, { line: info.lineEnd, ch: editor.getLine(info.lineEnd).length }); }
                 }
@@ -514,7 +548,11 @@ export class ChemRenderer {
         const format = file.extension.toLowerCase(); const fileData = await this.plugin.readStructureFile(file);
         let extractedSvgData: { format: string, data: string } | null = null; if (format === 'svg') { extractedSvgData = extractDataFromSvg(fileData); if (!extractedSvgData) return;  }
         embed.classList.add('chem-custom-embed');
-        const wrapper = createDiv();  wrapper.className = "chem-native-embed-wrapper"; wrapper.setCssStyles({ cursor: "pointer", display: "flex", justifyContent: "center", margin: "10px 0" }); wrapper.title = `Double-click to edit ${file.name}`;
+        // ![[file.mol|400x300]]: Obsidian puts the size on the embed (width/height, or the alt text)
+        const attr = (n: string) => parseInt(embed.getAttribute(n) ?? '', 10) || undefined;
+        const alt = parseEmbedSize(embed.getAttribute('alt')), size = { w: attr('width') ?? alt.width, h: attr('height') ?? alt.height };
+        const fit = (el: HTMLElement) => fitEmbed(el, size.w, size.h);
+        const wrapper = createDiv();  wrapper.className = "chem-native-embed-wrapper"; wrapper.setCssStyles({ cursor: "pointer", display: "flex", justifyContent: this.plugin.settings.drawingPosition === 'center' ? "center" : "flex-start", margin: "10px 0" }); wrapper.title = `Double-click to edit ${file.name}`;
         const loadingDiv = createDiv(); loadingDiv.className = "color-text-muted"; loadingDiv.setCssStyles({ padding: "15px", border: "1px solid var(--background-modifier-border)", borderRadius: "8px" }); loadingDiv.setText(`⏳ Loading ${file.extension.toUpperCase()}...`); wrapper.appendChild(loadingDiv);
         embed.empty(); embed.appendChild(wrapper);
         const observer = new MutationObserver(() => { if (!embed.contains(wrapper)) { embed.empty(); embed.appendChild(wrapper); } }); observer.observe(embed, { childList: true });
@@ -523,7 +561,7 @@ export class ChemRenderer {
             let previewEl: HTMLElement | null = null;
             if (format === 'svg') { previewEl = createDiv(); setSvg(previewEl, namespaceSvgIds(fileData)); const svgNode = previewEl.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } } 
             else { previewEl = await this.renderMoleculeToPreview(fileData, format, false);  }
-            if (previewEl) { wrapper.empty(); previewEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); wrapper.appendChild(previewEl); } 
+            if (previewEl) { wrapper.empty(); previewEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(previewEl); wrapper.appendChild(previewEl); } 
             else { wrapper.empty(); wrapper.appendChild(createErrorCard(`Failed to render ${file.name}`)); }
         });
 
@@ -533,8 +571,8 @@ export class ChemRenderer {
             new KetcherModal(this.plugin, openData, openFormat, async (newData, isFile, newFormat) => {
                 if (isFile) { new Notice(`Saved as new file: ${newData}. Please manually update the link in your document.`); return; }
                 if (!(await saveStructureFile(this.plugin, file, newData, newFormat || format))) return; setHtml(wrapper, `<div class="color-text-muted" style="padding:15px; border:1px solid var(--background-modifier-border); border-radius:8px;">⏳ Updating...</div>`);
-                if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } svgContainer.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); wrapper.appendChild(svgContainer); } 
-                else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false); if (updatedEl) {  wrapper.empty(); updatedEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); wrapper.appendChild(updatedEl); } }
+                if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } svgContainer.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(svgContainer); wrapper.appendChild(svgContainer); } 
+                else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false); if (updatedEl) {  wrapper.empty(); updatedEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(updatedEl); wrapper.appendChild(updatedEl); } }
             }).open();
         });
     }

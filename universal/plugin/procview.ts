@@ -119,7 +119,7 @@ class ProcedureModal extends Modal {
   // ---------------------------------------------------------------- text <-> note
 
   private chip(ref: string, part: Part): HTMLElement {
-    const doc = this.box.ownerDocument, s = doc.createElement("span");
+    const doc = this.box.ownerDocument, s = doc.body.createSpan(); s.remove();
     const draw = (now: Part) => {
       const p = resolve(token(ref, now), this.d, this.calc)[0];
       s.className = cls(p); s.textContent = p.text; s.dataset.ref = ref; s.dataset.part = now;

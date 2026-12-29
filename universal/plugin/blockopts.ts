@@ -3,8 +3,10 @@
 // (```` ```chem-gallery path: Folder/ ````) — both are accepted.
 
 import type { MarkdownPostProcessorContext, App } from "obsidian";
-import { TFile, parseYaml } from "obsidian";
+import { Notice, TFile, parseYaml } from "obsidian";
 import { isRecord } from "../chem/util";
+import { Block, blockId, blocksOf, locate, replaceBlock } from "../chem/block";
+import { reseal } from "../chem/elnlock";
 
 const KEY = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/;
 
@@ -32,47 +34,50 @@ export function blockOptions(src: string, el: HTMLElement | null, ctx: MarkdownP
 
 export const cleanFolder = (f: string | undefined) => (f ?? "").trim().replace(/^\[\[|\]\]$/g, "").replace(/^\/+|\/+$/g, "");
 
-/** Set / replace `key: value` lines inside the code block that produced `el`. */
-export async function writeBlockOptions(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, set: Record<string, string | null>) {
-  const info = ctx.getSectionInfo(el);
-  const f = app.vault.getAbstractFileByPath(ctx.sourcePath);
+// what each drawn block last wrote, so that a second click works before Obsidian has drawn the block again
+const written = new WeakMap<HTMLElement, string>();
+
+export function changedNotice() { new Notice("The note changed at the same time, so nothing was written. Please try again."); }
+
+/** Change the code block that produced `el`. It is found by its content; false when it is no longer there, and then nothing is written. */
+export async function changeBlock(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, source: string | undefined, change: (b: Block) => { open?: string; body?: string; after?: string }): Promise<boolean> {
+  const info = ctx.getSectionInfo(el), f = app.vault.getAbstractFileByPath(ctx.sourcePath);
   if (!info || !(f instanceof TFile)) return false;
+  let ok = false;
   await app.vault.process(f, (txt) => {
-    const L = txt.split("\n");
-    const body = L.slice(info.lineStart + 1, info.lineEnd);
+    const b = locate(txt, info, source, written.get(el));
+    if (!b) return txt;
+    const to = change(b);
+    const out = reseal(replaceBlock(txt, b, to), txt), mine = blocksOf(out).find((x) => x.start === b.start);
+    written.set(el, blockId(mine ?? { open: to.open ?? b.open, body: to.body ?? b.body }));
+    ok = true;
+    return out;
+  });
+  return ok;
+}
+
+/** Set / replace `key: value` lines inside the code block that produced `el`. */
+export function writeBlockOptions(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, set: Record<string, string | null>) {
+  return changeBlock(app, el, ctx, undefined, (b) => {
+    const body = b.body === "" ? [] : b.body.split("\n");
     for (const [k, v] of Object.entries(set)) {
       const i = body.findIndex((l) => new RegExp(`^\\s*${k}\\s*:`, "i").test(l));
       if (v === null) { if (i >= 0) body.splice(i, 1); }
       else if (i >= 0) body[i] = `${k}: ${v}`;
       else body.push(`${k}: ${v}`);
     }
-    return [...L.slice(0, info.lineStart + 1), ...body, ...L.slice(info.lineEnd)].join("\n");
+    return { body: body.join("\n") };
   });
-  return true;
 }
 
 /** Insert text after the code block that produced `el`. */
-export async function insertAfterBlock(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, text: string) {
-  const info = ctx.getSectionInfo(el);
-  const f = app.vault.getAbstractFileByPath(ctx.sourcePath);
-  if (!info || !(f instanceof TFile)) return false;
-  await app.vault.process(f, (txt) => { const L = txt.split("\n"); L.splice(info.lineEnd + 1, 0, "", text); return L.join("\n"); });
-  return true;
+export function insertAfterBlock(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, text: string) {
+  return changeBlock(app, el, ctx, undefined, () => ({ after: text }));
 }
 
 /** Replace the whole body of the code block that produced `el` (keeps the fence lines). */
-export async function writeBlockBody(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, body: string) {
-  const info = ctx.getSectionInfo(el);
-  const f = app.vault.getAbstractFileByPath(ctx.sourcePath);
-  if (!info || !(f instanceof TFile)) return false;
-  await app.vault.process(f, (txt) => {
-    const L = txt.split("\n");
-    const m = /^(\s*(?:>\s*)*)/.exec(L[info.lineStart] ?? "");
-    const prefix = m?.[1] ?? "";
-    L.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...body.split("\n").map((l) => prefix + l));
-    return L.join("\n");
-  });
-  return true;
+export function writeBlockBody(app: App, el: HTMLElement, ctx: MarkdownPostProcessorContext, body: string) {
+  return changeBlock(app, el, ctx, undefined, () => ({ body }));
 }
 
 /** parseYaml that always returns a plain object (never throws). */

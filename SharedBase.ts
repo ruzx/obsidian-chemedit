@@ -1,6 +1,6 @@
 // SharedBase.ts
-import { App, Modal, Notice, requestUrl, TFile, parseYaml, moment, normalizePath } from 'obsidian';
-import { CreateExperimentModal, createNewElnExperiment } from './SharedEln';
+import { App, Modal, Notice, TFile, parseYaml, moment, normalizePath } from 'obsidian';
+import { askOnline } from './universal/plugin/net';
 import { ChemDataEngine } from './ChemDataEngine';
 import { setHtml } from './utils';
 
@@ -340,10 +340,7 @@ export class ChemDatabaseRenderer {
             } else if (dbType === 'equipment') {
                 this.createEquipmentFile(folderPath, () => this.renderDatabase(source, el, ctx));
             } else if (dbType === 'eln') {
-                new CreateExperimentModal(this.plugin.app, this.plugin, this.plugin.settings.elnPrefix, folderPath, async (expCode: string) => {
-                    await createNewElnExperiment(this.plugin.app, expCode, folderPath, this.plugin.settings.elnSections);
-                    this.renderDatabase(source, el, ctx); 
-                }).open();
+                this.plugin.uni.newExperiment(folderPath);
             } else {
                 addCompoundToLibrary(this.plugin.app, this.plugin, folderPath, () => this.renderDatabase(source, el, ctx));
             }
@@ -413,7 +410,7 @@ export function addCompoundToLibrary(app: App, plugin: any, folder: string, onCo
             const chemData = ChemDataEngine.getPropertiesFromSmiles(smi);
             if (chemData) { mw = chemData.mw; formula = chemData.formula; }
             
-            const res = plugin.settings.onlineLookup ? await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smi)}/property/Title/JSON`) : null;
+            const res = plugin.settings.onlineLookup ? await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smi)}/property/Title/JSON`) : null;
             if (res?.status === 200) {
                 const props = res.json.PropertyTable.Properties[0];
                 name = props.Title || name;
@@ -511,7 +508,7 @@ smiles: "${this.data.smiles}"
         if (!this.data.name) return;
         new Notice("Fetching data...");
         try {
-            const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(this.data.name)}/property/IsomericSMILES,MolecularWeight,MolecularFormula/JSON`);
+            const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(this.data.name)}/property/IsomericSMILES,MolecularWeight,MolecularFormula/JSON`);
             if (res.status === 200) {
                 const props = res.json.PropertyTable.Properties[0];
                 this.data.smiles = props.IsomericSMILES || "";

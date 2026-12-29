@@ -317,6 +317,7 @@ export class SynthesisMap {
     const W = colX(this.lay.cols) + 60, H = rowY(this.lay.rows) + 40;
     stage.setCssStyles({ width: W + "px", height: H + "px" });
     this.pz = new PanZoom(vp, stage);
+    const arrId = `ce-rm-arr-${Math.random().toString(36).slice(2, 8)}`; // an own arrowhead: a shared one disappears with the map that holds it
     const svg = activeDocument.createElementNS(SVGNS, "svg");
     svg.setAttribute("width", String(W)); svg.setAttribute("height", String(H)); svg.classList.add("ce-rm-edges");
     stage.appendChild(svg);
@@ -346,11 +347,11 @@ export class SynthesisMap {
         if (this.hl.has(st.id)) p.classList.add("is-hl");
         p.dataset.step = st.id;
         p.setAttribute("stroke-width", w);
-        if (arrow) p.setAttribute("marker-end", "url(#ce-rm-arr)");
+        if (arrow) p.setAttribute("marker-end", `url(#${arrId})`);
         svg.appendChild(p);
       }
     }
-    const defs = activeDocument.createElementNS(SVGNS, "g"); setSvgChildren(defs, `<defs><marker id="ce-rm-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ce-rm-arrhead"/></marker></defs>`); svg.insertBefore(defs.firstChild!, svg.firstChild);
+    const defs = activeDocument.createElementNS(SVGNS, "g"); setSvgChildren(defs, `<defs><marker id="${arrId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ce-rm-arrhead"/></marker></defs>`); svg.insertBefore(defs.firstChild!, svg.firstChild);
     // compounds
     for (const [k, p] of this.lay.nodeXY) {
       const n = this.g.nodes.get(k)!;

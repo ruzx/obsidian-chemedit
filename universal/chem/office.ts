@@ -162,7 +162,7 @@ async function inOle(b: Uint8Array, depth: number): Promise<Array<Uint8Array | s
   const streams = oleStreams(b);
   if (streams.some((s) => s.name === "EncryptedPackage")) throw new Error("the file is protected with a password");
   for (const { name, data } of streams) {
-    if (/^(CONTENTS|\x01Ole10Native|Package)$/i.test(name)) out.push(...(depth < 3 && (isZip(data) || isOle(data)) ? await inside(data, depth + 1) : lying(data)));
+    if (["contents", "\u0001ole10native", "package"].includes(name.toLowerCase())) out.push(...(depth < 3 && (isZip(data) || isOle(data)) ? await inside(data, depth + 1) : lying(data)));
     else if (name === "PowerPoint Document") {
       // embedded objects are records of type 0x1011: a compound file, usually packed behind its length
       for (let p = 0; p + 8 <= data.length;) {

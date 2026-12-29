@@ -1,5 +1,6 @@
 // CanvasBridge.ts
-import { Notice, TFile, ItemView, setIcon, requestUrl, moment } from 'obsidian';
+import { Notice, TFile, ItemView, setIcon, moment } from 'obsidian';
+import { askOnline, openOnline } from './universal/plugin/net';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg, embedDataInSvg } from './main';
 import { saveStructureFile } from './ChemDrawFiles';
@@ -119,7 +120,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
             let smi = textVal;
             if (!/^[A-Za-z0-9@+\-\[\]\(\)\\\/=#%]+$/.test(textVal) || !/[CNOcno]/.test(textVal)) {
                 if (plugin.settings.onlineLookup) try {
-                    const opsin = await requestUrl(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(textVal)}.smi`);
+                    const opsin = await askOnline(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(textVal)}.smi`);
                     if (opsin.status === 200) smi = opsin.text.trim();
                 } catch(e) {}
             }
@@ -154,14 +155,14 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
     }
 
     if (actionType === 'copy') { navigator.clipboard.writeText(smilesData); new Notice("SMILES Copied!"); return; }
-    if (actionType === 'web') { window.open(`https://pubchem.ncbi.nlm.nih.gov/#query=${encodeURIComponent(smilesData)}`, '_blank'); return; }
+    if (actionType === 'web') { openOnline(`https://pubchem.ncbi.nlm.nih.gov/#query=${encodeURIComponent(smilesData)}`); return; }
 
     if (actionType === 'props') {
         new Notice("Calculating Properties...");
         const props = await calculateMwOffline(smilesData, plugin);
         let iupac = "";
         if (plugin.settings.onlineLookup) try {
-            const res = await requestUrl(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
+            const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
             if (res.status === 200) iupac = res.json.PropertyTable.Properties[0].IUPACName;
         } catch(e) {}
 

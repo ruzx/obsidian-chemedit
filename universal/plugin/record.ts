@@ -1,8 +1,9 @@
 // Final record of an experiment: one PDF with everything in readable form, the original note and files attached inside,
 // and its SHA-256 checksum kept in the note. Optionally a trusted time stamp (RFC 3161) for that checksum.
-import { Modal, Notice, Setting, TFile, normalizePath, requestUrl } from "obsidian";
+import { Modal, Notice, Setting, TFile, normalizePath } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { calculateEln, fmtEq, fmtMass, fmtMmol, fmtVol, type ElnData } from "../chem/eln";
+import { explainEln } from "../chem/explain";
 import { plain, resolve } from "../chem/procedure";
 import { isLocked, lock, log } from "../chem/elnlock";
 import { PdfDoc, type PdfFile, type Picture } from "../chem/pdf";
@@ -18,9 +19,10 @@ import { ensureFolder } from "./photocode";
 import { isoDate, nowHM } from "./dates";
 import { errMsg, str } from "../chem/util";
 import { logError } from "./feedback";
+import { askOnline } from "./net";
 
 const MAX_INSIDE = 60e6; // bytes of attached originals; larger ones are listed with their checksum only
-const TYPES: Record<string, string> = { md: "text/markdown", pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv", txt: "text/plain", jdx: "chemical/x-jcamp-dx", cdxml: "chemical/x-cdxml", zip: "application/zip" };
+export const TYPES: Record<string, string> = { md: "text/markdown", pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv", txt: "text/plain", jdx: "chemical/x-jcamp-dx", cdxml: "chemical/x-cdxml", zip: "application/zip" };
 const STRUCT = /\.(mol|sdf|rxn|cdxml|cdx|ket|cml|mol2|smi|chemedit)$/i;
 const low = (f: string) => f.replace(/\d/g, (x) => "₀₁₂₃₄₅₆₇₈₉"[+x]);
 const size = (n: number) => (n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(1)} kB` : `${(n / 1e6).toFixed(1)} MB`);
@@ -82,6 +84,11 @@ export async function buildRecord(plugin: ChemEditPlugin, file: TFile): Promise<
     pdf.heading("Products");
     pdf.table(["Compound", "MW", "Theory", "Isolated", "Yield"], calc.products.map((p) => [[str(p.src.name) || "–", low(p.formula)].filter(Boolean).join("\n"), p.mw?.toFixed(2) ?? "", [p.theoryMmol === null ? "" : fmtMmol(p.theoryMmol), p.theoryMass === null ? "" : fmtMass(p.theoryMass)].filter(Boolean).join(", "), [p.isoMmol === null ? "" : fmtMmol(p.isoMmol), p.isoMass === null ? "" : fmtMass(p.isoMass)].filter(Boolean).join(", "), p.yieldPct === null ? "" : `${p.yieldPct.toFixed(1)}%`]), [3, 1, 2, 2, 1]);
   }
+  const how = explainEln(d, calc);
+  if (how.length) {
+    pdf.heading("How the numbers were calculated", 3);
+    pdf.table(["", "Formula", "Numbers", "Result"], how.flatMap((g) => g.steps.map((x, i) => [[i ? "" : g.title, x.what].filter(Boolean).join("\n"), x.rule, x.numbers, x.result + (x.ok ? "" : " (differs from the table)")])), [1.8, 2.4, 3.4, 1.1], 7);
+  }
   const smiles = [...calc.rows.filter((r) => r.role !== "solvent"), ...calc.products].map((r) => r.src).filter((c) => c.smiles);
   if (smiles.length) { pdf.heading("Structures as SMILES", 3); for (const c of smiles) pdf.text(`${str(c.name) || "–"}: ${str(c.smiles)}`, { size: 7.5, after: 1 }); }
   if (str(d.procedure).trim()) { pdf.heading("Procedure"); pdf.text(plain(resolve(str(d.procedure), d, calc)).trim()); }
@@ -138,7 +145,7 @@ export async function buildRecord(plugin: ChemEditPlugin, file: TFile): Promise<
   const files: FinalRecord["files"] = [{ name: file.name, size: inside[0].data.length, hash: noteHash, inside: true }];
   let sum = 0;
   for (const f of [...linked.values()].sort((a, b) => a.path.localeCompare(b.path))) {
-    if (done.has(f.name) || f.extension === "tsr" || f.path === file.path) continue;
+    if (done.has(f.name) || f.extension === "tsr" || f.extension === "eln" || f.path === file.path) continue;
     const data = new Uint8Array(await app.vault.readBinary(f)), fits = sum + data.length <= MAX_INSIDE;
     let name = f.name; for (let n = 2; files.some((x) => x.name === name); n++) name = `${f.basename} (${n}).${f.extension}`;
     if (fits) { sum += data.length; inside.push({ name, data, type: TYPES[f.extension.toLowerCase()] ?? "application/octet-stream" }); }
@@ -160,14 +167,14 @@ const earlier = (d: ElnData) => new Set(logged(d).flatMap((r) => [r.name, r.stam
 /** Ask the time stamp service. It gets the checksum and nothing else. */
 async function askStamp(url: string, hash: string): Promise<{ answer: Uint8Array; time: Date }> {
   const q = stampRequest(hash, crypto.getRandomValues(new Uint8Array(8)));
-  const r = await requestUrl({ url, method: "POST", contentType: "application/timestamp-query", body: q.buffer as ArrayBuffer, headers: { Accept: "application/timestamp-reply" }, throw: false });
+  const r = await askOnline({ url, method: "POST", contentType: "application/timestamp-query", body: q.buffer as ArrayBuffer, headers: { Accept: "application/timestamp-reply" }, throw: false });
   if (r.status !== 200) throw new Error(`the service answered ${r.status}`);
   const answer = new Uint8Array(r.arrayBuffer);
   return { answer, time: stampTime(answer, hash) };
 }
 
 const stampUrl = (plugin: ChemEditPlugin) => (plugin.settings.recordStamp === "own" ? plugin.settings.recordStampUrl : plugin.settings.recordStamp) ?? "";
-const where = (plugin: ChemEditPlugin, file: TFile) => ownFolder(file)?.path ?? mediaFolderFor(file, plugin.settings.elnMediaFolder);
+export const where = (plugin: ChemEditPlugin, file: TFile) => ownFolder(file)?.path ?? mediaFolderFor(file, plugin.settings.elnMediaFolder);
 
 /** Build, save, stamp and log. A record is never overwritten. */
 export async function makeRecord(plugin: ChemEditPlugin, file: TFile, o: { lock: boolean; stamp: boolean }): Promise<TFile> {

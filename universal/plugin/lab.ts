@@ -25,6 +25,7 @@ import { calcBlock } from "./calcview";
 import { setSvg } from "../render/dom";
 import { str, isRecord } from "../chem/util";
 import { isoDate, longDate, inYears } from "./dates";
+import { pageShown } from "./simple";
 import type { Format } from "../chem/index";
 
 export const LAB_VIEW = "chemedit-lab";
@@ -229,8 +230,11 @@ export class LabCore extends Component {
     const brand = n.createDiv({ cls: "ce-lab-brand" });
     setIcon(brand.createSpan({ cls: "ce-lab-logo" }), "hexagon");
     brand.createSpan({ text: "ChemEdit Lab" });
+    let sep = ""; // the heading waits for its first page that is shown
     for (const it of NAV) {
-      if (it.sep) n.createDiv({ cls: "ce-lab-sep", text: it.sep });
+      if (it.sep) sep = it.sep;
+      if (!pageShown(this.plugin, it.id, this.page)) continue;
+      if (sep) { n.createDiv({ cls: "ce-lab-sep", text: sep }); sep = ""; }
       const b = n.createDiv({ cls: "ce-lab-navitem" + (it.id === this.page ? " is-active" : ""), attr: { role: "button", tabindex: "0" } });
       setIcon(b.createSpan({ cls: "ce-lab-navicon" }), it.icon);
       b.createSpan({ cls: "ce-lab-navlabel", text: it.l });
@@ -817,8 +821,7 @@ export class LabCore extends Component {
   }
 
   private async setElnStatus(f: TFile, s: string) {
-    await this.app.vault.process(f, (txt) => txt.replace(/(```eln\s*\n[\s\S]*?)(^status:.*$)/m, `$1status: ${s}`).replace(/^(```eln\s*\n)(?![\s\S]*?^status:)/m, `$1status: ${s}\n`));
-    await this.app.fileManager.processFrontMatter(f, (fm: Fm) => { if ("status" in fm) fm.status = s; });
+    if (!await updateElnInFile(this.app, f, (d) => { d.status = s; }, this.plugin.settings.elnLockCompleted !== false)) return;
     new Notice(`Status → ${s}`);
   }
 

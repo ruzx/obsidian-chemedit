@@ -8,7 +8,7 @@ import { arrange, type Arrange } from './universal/chem/align';
 import { addAtom, addBond, emptyDoc, newId } from './universal/chem/model';
 import { readStructureFile } from './ChemDrawFiles';
 
-/** "SMILES | name" or "SMILES # name". A # inside the SMILES is a triple bond (CC#N), not a name. */
+/** "SMILES | name", "SMILES # name" or "SMILES name". A # inside the SMILES is a triple bond (CC#N), not a name. */
 export function splitNamedSmiles(line: string): { smiles: string; name: string } {
     const t = line.trim();
     const m = /^([^|]*?)\s*(?:\||\s#|#\s)\s*(.*)$/.exec(t);
@@ -17,6 +17,9 @@ export function splitNamedSmiles(line: string): { smiles: string; name: string }
     if (k > 0) {
         try { parseAny(t, 'smiles'); } catch { return { smiles: t.slice(0, k).trim(), name: t.slice(k + 1).trim() }; }
     }
+    // "CCO Ethanol", as in .smi files and in ChemEdit Universal
+    const sp = /^(\S+)\s+([^>\s].*)$/.exec(t);
+    if (sp && !sp[1].includes('[[')) { try { parseAny(sp[1], 'smiles'); return { smiles: sp[1], name: sp[2].trim() }; } catch { /* no name */ } }
     return { smiles: t, name: '' };
 }
 

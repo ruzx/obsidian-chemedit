@@ -1,9 +1,41 @@
 // utils.ts
-import { App, MarkdownView, sanitizeHTMLToDom } from 'obsidian';
+import { Notice, App, MarkdownView, TFile, normalizePath, sanitizeHTMLToDom } from 'obsidian';
+import { Section, blocksOf, locate } from './universal/chem/block';
+import { JOURNAL_STYLES, JournalId } from './universal/chem/journals';
 import { createRoot as reactCreateRoot } from 'react-dom/client';
 
 // React 18 root factory (kept as an exported variable for backwards compatibility)
 export const createRoot: any = reactCreateRoot || null;
+
+/** New text file; makes its folder first (a new vault has none of them yet). */
+export async function createFile(app: App, path: string, text: string): Promise<TFile> {
+    const p = normalizePath(path), dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+    if (dir && !app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir).catch(() => {});
+    return app.vault.create(p, text);
+}
+
+/** Colours of drawings for the Obsidian theme of now. A dark-on-dark or white-on-white choice becomes its readable partner. */
+export function readableTheme(s: { lightTheme: string; darkTheme: string }): string {
+    const dark = document.body.hasClass('theme-dark');
+    const swap: Record<string, string> = dark ? { light: 'dark', oldschool: 'dark', solarized: 'solarized-dark' } : { dark: 'light', 'solarized-dark': 'solarized' };
+    const t = dark ? s.darkTheme : s.lightTheme;
+    return swap[t] ?? t;
+}
+
+/** Bonds and carbon in the text colour of the note instead of fixed white or black: a PDF from a dark vault stays readable. */
+export function inkOfNote(svg: SVGElement, theme: string): void {
+    const ink = ({ dark: '#ffffff', light: '#222222', oldschool: '#000000' } as Record<string, string>)[theme];
+    if (!ink) return;
+    svg.querySelectorAll('*').forEach((el) => {
+        if (el.closest('mask')) return; // there, white means "visible"
+        for (const a of ['stroke', 'fill', 'stop-color']) if (el.getAttribute(a)?.toLowerCase() === ink) el.setAttribute(a, 'currentColor');
+        const st = el.getAttribute('style');
+        if (st?.toLowerCase().includes(ink)) el.setAttribute('style', st.replace(new RegExp(ink, 'gi'), 'currentColor'));
+    });
+}
+
+/** Class of a single drawing in a note: on the left (frame as wide as the drawing) or in the middle. */
+export const drawingClass = (position: string): string => position === 'center' ? 'chemedit-drawing-center' : 'chemedit-drawing-left';
 
 // ---------------------------------------------------------------------------
 // Unicode-safe base64 (replaces deprecated escape/unescape)
@@ -44,6 +76,23 @@ export function namespaceSvgIds(svgText: string): string {
         .replace(/(xlink:href|href)="#([^"]+)"/g, `$1="#${uniquePrefix}$2"`)
         .replace(/(xlink:href|href)='#([^']+)'/g, `$1='#${uniquePrefix}$2'`)
         .replace(/url\(#([^)]+)\)/g, `url(#${uniquePrefix}$1)`);
+}
+
+/**
+ * New ids for the gradients, masks and arrowheads inside `el`. Two drawings with the same ids share the first one;
+ * when that one is hidden (the other view of a note), the bonds and arrowheads of the second one disappear.
+ */
+export function uniqueIds<T extends Element>(el: T): T {
+    const ids = new Map<string, string>(), prefix = `c${Math.random().toString(36).substring(2, 9)}-`;
+    el.querySelectorAll('svg [id]').forEach(n => { if (/^ketcher-data/.test(n.id)) return; ids.set(n.id, prefix + n.id); n.id = prefix + n.id; });
+    if (!ids.size) return el;
+    el.querySelectorAll('svg, svg *').forEach(n => {
+        for (const a of Array.from(n.attributes)) {
+            if (a.value.includes('url(')) a.value = a.value.replace(/url\((["']?)#([^"')]+)\1\)/g, (all: string, _q: string, id: string) => ids.has(id) ? `url(#${ids.get(id)})` : all);
+            else if (/href$/.test(a.name) && a.value[0] === '#' && ids.has(a.value.slice(1))) a.value = `#${ids.get(a.value.slice(1))}`;
+        }
+    });
+    return el;
 }
 
 // ---------------------------------------------------------------------------
@@ -119,41 +168,24 @@ export function createErrorCard(msg: string): HTMLElement {
     return div;
 }
 
+/** Drawing options of Ketcher for a style of chem/journals.ts, at the scale used for ACS so far (ACS itself is unchanged). */
 export function getKetcherStyleSettings(styleName: string): any {
-    switch (styleName) {
-        case 'acs1996':
-            return { bondThickness: 1.2, bondLength: 20, stereoBondWidth: 3.0, fontsz: 10, fontszsub: 7, hashSpacing: 1.5 };
-        case 'totalsynthesis':
-            return { bondThickness: 1.6, bondLength: 24, stereoBondWidth: 3.5, fontsz: 12, fontszsub: 8, hashSpacing: 2.0 };
-        case 'rsc':
-            return { bondThickness: 1.0, bondLength: 18, stereoBondWidth: 2.5, fontsz: 9, fontszsub: 6, hashSpacing: 1.2 };
-        case 'wiley':
-            return { bondThickness: 1.1, bondLength: 21, stereoBondWidth: 2.8, fontsz: 11, fontszsub: 7, hashSpacing: 1.6 };
-        default:
-            return {}; 
-    }
+    if (styleName === 'acs1996') return { bondThickness: 1.2, bondLength: 20, stereoBondWidth: 3.0, fontsz: 10, fontszsub: 7, hashSpacing: 1.5 };
+    const st = JOURNAL_STYLES[styleName as JournalId]?.style;
+    if (!st) return {};
+    const acs = JOURNAL_STYLES.acs1996.style;
+    const k = (v: number, ofAcs: number, shown: number) => +(shown * (v / st.bondLength) / (ofAcs / acs.bondLength)).toFixed(2);
+    return {
+        bondThickness: k(st.lineWidth, acs.lineWidth, 1.2), bondLength: 20, stereoBondWidth: k(st.boldWidth, acs.boldWidth, 3), bondSpacing: st.bondSpacing,
+        fontsz: k(st.labelSize, acs.labelSize, 10), fontszsub: k(st.labelSize, acs.labelSize, 7), hashSpacing: k(st.hashSpacing, acs.hashSpacing, 1.5),
+    };
 }
 
 export function applyCDXMLStyle(cdxml: string, styleName: string): string {
-    let styleAttrs = "";
-    
-    // Using exact measurements from ChemDraw's native templates
-    switch (styleName) {
-        case 'acs1996':
-            styleAttrs = ` BondLength="14.40" BondSpacing="18" LineWidth="0.60" BoldWidth="2.01" MarginWidth="1.59" HashSpacing="2.49" LabelSize="10" CaptionSize="10" LabelFont="3" CaptionFont="3" `;
-            break;
-        case 'totalsynthesis':
-            styleAttrs = ` BondLength="14.40" BondSpacing="18" LineWidth="1.13" BoldWidth="2.27" MarginWidth="1.59" HashSpacing="2.49" LabelSize="12" CaptionSize="12" LabelFont="3" CaptionFont="3" `;
-            break;
-        case 'rsc':
-            styleAttrs = ` BondLength="14.40" BondSpacing="18" LineWidth="0.60" BoldWidth="2.01" MarginWidth="1.59" HashSpacing="2.49" LabelSize="9" CaptionSize="9" LabelFont="3" CaptionFont="3" `;
-            break;
-        case 'wiley':
-            styleAttrs = ` BondLength="14.40" BondSpacing="18" LineWidth="0.80" BoldWidth="2.20" MarginWidth="1.59" HashSpacing="2.49" LabelSize="12" CaptionSize="12" LabelFont="3" CaptionFont="3" `;
-            break;
-        default:
-            return cdxml; 
-    }
+    const st = JOURNAL_STYLES[styleName as JournalId]?.style;
+    if (!st) return cdxml;
+    const n = (v: number) => v.toFixed(2);
+    const styleAttrs = ` BondLength="${n(st.bondLength)}" BondSpacing="${st.bondSpacing}" LineWidth="${n(st.lineWidth)}" BoldWidth="${n(st.boldWidth)}" MarginWidth="${n(st.marginWidth)}" HashSpacing="${n(st.hashSpacing)}" LabelSize="${st.labelSize}" CaptionSize="${st.captionSize}" LabelFont="3" CaptionFont="3" `;
 
     // 1. Force the root tags to uppercase (ChemDraw gets very angry if it's <cdxml>)
     let fixedCdxml = cdxml.replace(/<cdxml/i, '<CDXML').replace(/<\/cdxml>/i, '</CDXML>');
@@ -195,6 +227,24 @@ export function getMarkdownViewForPath(app: App, sourcePath: string): MarkdownVi
         if (v instanceof MarkdownView && v.file?.path === sourcePath) return v;
     }
     return null;
+}
+
+/**
+ * Is the code block of `info` still in the note, and where? The note may have changed since the block was drawn, or since
+ * a drawing window was opened: `info` is then moved to the lines of now. False (with a message): do not write.
+ * exact = the whole block is replaced, so its text must still be the one that was shown.
+ */
+export function sameBlock(view: MarkdownView, ctx: { sourcePath: string }, info: Section, exact = false): boolean {
+    if (view.file?.path === ctx.sourcePath) {
+        const now = view.editor.getValue(), all = blocksOf(now), shown = blocksOf(info.text);
+        const mine = shown.find((b) => b.start >= info.lineStart && b.end <= info.lineEnd + 1);
+        const at = locate(now, info)
+            // only its text changed (an earlier edit of this table): it is read again before writing
+            ?? (!exact && mine && all.length === shown.length ? all.find((b) => b.start === mine.start && b.open === mine.open) : undefined);
+        if (at) { info.lineStart = at.start; info.lineEnd = at.end; return true; }
+    }
+    new Notice("The note changed at the same time, so nothing was written. Please try again.");
+    return false;
 }
 
 const BLACK = /^\s*(#000|#000000|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))\s*$/i;

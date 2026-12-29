@@ -10,6 +10,8 @@ import { TlcModal } from "./tlc";
 import { attachToExperiment, askConfirm } from "./attachments";
 import { formatCode } from "../attach/inbox";
 import { RecordModal } from "./record";
+import { ExplainModal } from "./explainview";
+import { exportEln } from "./openexport";
 import { FolderFiles } from "./folderfiles";
 import { readClip } from "./clipboard";
 import { CompoundPicker, PickedCompound } from "./lab";
@@ -21,7 +23,7 @@ import { withRefs } from "../chem/procedure";
 import { shareLink } from "../chem/share";
 import { Reagent, exactReagent, isCas, looksLikeSmiles, splitVolume, toCompound } from "../chem/reagents";
 import { QtyKind, MASS_UNITS, parseQty, unitFor, editQty, showMass } from "../chem/qty";
-import { isLocked, lock, unlock, setStatus } from "../chem/elnlock";
+import { isLocked, lock, unlock, setStatus, reseal, sealState } from "../chem/elnlock";
 import { sharedSynthesis } from "./synthmap";
 import { stepHistory } from "../chem/synthesis";
 import { CalcPicker } from "./calcview";
@@ -29,7 +31,7 @@ import { nmrBlock } from "./nmrview";
 import { setSvg } from "../render/dom";
 import { errMsg } from "../chem/util";
 import { str, isRecord } from "../chem/util";
-import { yamlRecord } from "./blockopts";
+import { changeBlock, changedNotice, yamlRecord } from "./blockopts";
 import { isoDate } from "./dates";
 /** Experiment whose "add" row was just used: the new table puts the cursor back there. */
 let addAgain: { path: string; role: Role; until: number } | null = null;
@@ -196,18 +198,10 @@ class DetailsModal extends Modal {
 export class ElnRenderer {
   constructor(private plugin: ChemEditPlugin) {}
 
-  private async save(el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData) {
-    const info = ctx.getSectionInfo(el);
-    const file = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
-    if (!info || !(file instanceof TFile)) { new Notice("Couldn't locate the ELN block in the note."); return; }
-    const yaml = elnYaml(d).replace(/\n$/, "");
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const m = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/.exec(lines[info.lineStart] ?? "");
-      const prefix = m?.[1] ?? "";
-      lines.splice(info.lineStart + 1, info.lineEnd - info.lineStart - 1, ...yaml.split("\n").map((l) => prefix + l));
-      return lines.join("\n");
-    });
+  private async save(el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData, source: string) {
+    if (!ctx.getSectionInfo(el)) { new Notice("Couldn't locate the ELN block in the note."); return; }
+    const body = elnYaml(d).replace(/\n$/, "");
+    if (!await changeBlock(this.plugin.app, el, ctx, source, () => ({ body }))) changedNotice();
   }
 
   render(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
@@ -217,7 +211,7 @@ export class ElnRenderer {
     const calc = calculateEln(d);
     const locked = isLocked(d);
     const simpleOn = this.plugin.settings.elnSimple === true, simple = simpleOn && !fullView.has(ctx.sourcePath);
-    const write = (mut: (d: ElnData) => void) => { withRefs(d, mut); void this.save(el, ctx, d); };
+    const write = (mut: (d: ElnData) => void) => { withRefs(d, mut); void this.save(el, ctx, d, source); };
     const save = (mut: (d: ElnData) => void) => { if (locked) { lockedNotice(); return; } write(mut); };
     const edit = (run: () => void) => { if (locked) lockedNotice(); else run(); };
     const box = el.createDiv({ cls: "ce-eln" + (locked ? " is-locked" : "") });
@@ -236,7 +230,7 @@ export class ElnRenderer {
     const status = head.createEl("button", { cls: `ce-eln-status ce-st-${(d.status ?? "Planned").toLowerCase().replace(/\s/g, "")}`, text: d.status ?? "Planned" });
     status.onclick = (e) => {
       const m = new Menu();
-      for (const s of STATUSES) m.addItem((i) => i.setTitle(s).onClick(() => save((x) => { setStatus(x, s, whenNow(), this.plugin.settings.elnLockCompleted !== false); })));
+      for (const s of STATUSES) m.addItem((i) => i.setTitle(s).onClick(() => save((x) => { setStatus(x, s, whenNow(), this.plugin.settings.elnLockCompleted !== false, this.plugin.settings.userName); })));
       edit(() => m.showAtMouseEvent(e));
     };
     this.lockBar(box, d, locked, write, file instanceof TFile ? file : null);
@@ -357,7 +351,7 @@ export class ElnRenderer {
     if (!locked) btn("+ Product", () => this.plugin.openEditor(null, (r) => save((x) => { x.products!.push({ name: "", smiles: r.smiles, eq: 1 }); }), { title: "New product", saveLabel: "Add" }));
     if (!locked) btn("Edit scheme", () => editScheme());
     if (!locked && !simple && Platform.isDesktopApp) btn("Paste scheme", () => this.pasteScheme(d, save)).setAttribute("aria-label", "Paste a reaction or molecule copied in ChemDraw");
-    this.labBookBar(box, el, ctx, d, calc, simple);
+    this.labBookBar(box, el, ctx, d, calc, source, simple);
     if (simpleOn) {
       const b = btn(simple ? "More…" : "Less", () => { if (simple) fullView.add(ctx.sourcePath); else fullView.delete(ctx.sourcePath); el.empty(); this.render(source, el, ctx); });
       b.setAttribute("aria-label", simple ? "Show the procedure, files, calculators and all other tools" : "Back to the simple view");
@@ -371,6 +365,8 @@ export class ElnRenderer {
       await navigator.clipboard.writeText(lines.join("\n"));
       new Notice("Table copied (paste into Excel)");
     });
+    btn("Show the calculation", () => new ExplainModal(this.plugin.app, d, calc).open()).setAttribute("aria-label", "Every number of the table with its formula and the values that went in");
+    if (file instanceof TFile) btn("Open export", async () => { await exportEln(this.plugin, [file]); }).setAttribute("aria-label", "Everything of this experiment as one .eln file (ZIP) that other lab notebooks can read");
     btn("Share link", async () => { await navigator.clipboard.writeText(shareLink(d, calc)); new Notice("Link copied. The whole table, the conditions and the procedure are inside it: anyone who has the link can read them."); });
     if (file instanceof TFile) btn("Duplicate", async () => { const f = await duplicateExperiment(this.plugin.app, file, this.plugin.settings.elnPrefix || "EXP"); await this.plugin.app.workspace.getLeaf(false).openFile(f); new Notice(`Created ${f.basename}`); });
   }
@@ -402,7 +398,7 @@ export class ElnRenderer {
     }
   }
 
-  private labBookBar(box: HTMLElement, el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData, calc: ElnCalc, simple = false) {
+  private labBookBar(box: HTMLElement, el: HTMLElement, ctx: MarkdownPostProcessorContext, d: ElnData, calc: ElnCalc, source: string, simple = false) {
     const file = this.plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return;
     const lc: ElnCtx = { plugin: this.plugin, file, data: d, calc };
@@ -436,7 +432,7 @@ export class ElnRenderer {
     for (const v of STATUSES) st.createEl("option", { value: v, text: v });
     st.value = d.status ?? "Planned";
     st.disabled = locked;
-    st.onchange = () => { setStatus(d, st.value, whenNow(), this.plugin.settings.elnLockCompleted !== false); if (st.value === "Running" && !d.started) d.started = new Date().toISOString().slice(0, 16).replace("T", " "); void this.save(el, ctx, d); };
+    st.onchange = () => { setStatus(d, st.value, whenNow(), this.plugin.settings.elnLockCompleted !== false, this.plugin.settings.userName); if (st.value === "Running" && !d.started) d.started = new Date().toISOString().slice(0, 16).replace("T", " "); void this.save(el, ctx, d, source); };
   }
 
   private nextStep(file: TFile, d: ElnData, calc: ElnCalc) {
@@ -476,12 +472,21 @@ export class ElnRenderer {
     const bar = box.createDiv({ cls: "ce-eln-lock" });
     setIcon(bar.createSpan({ cls: "ce-eln-lockicon" }), locked ? "lock" : "lock-open");
     bar.createSpan({ text: locked ? "Locked. Analytical data can still be added." : "Not locked" });
+    if (locked && file && d.seal) {
+      const seal = bar.createSpan({ cls: "ce-eln-seal" });
+      void this.plugin.app.vault.cachedRead(file).then((txt) => {
+        const ok = sealState(txt) !== "changed";
+        seal.setText(ok ? "✓ Unchanged since then" : "⚠ Changed after it was locked");
+        seal.toggleClass("is-bad", !ok);
+        seal.setAttribute("aria-label", ok ? "The checksum of the locked text is still right." : "The locked text is not the same as when it was locked. It was edited outside ChemEdit, or a link in it was renamed. Obsidian's File recovery or your backup shows the older text.");
+      });
+    }
     if (changes.length) bar.createSpan({ cls: "ce-eln-lockinfo", text: `Last change: ${changes[changes.length - 1]}`, attr: { "aria-label": changes.join("\n") } });
     if (file && this.plugin.settings.elnRecord !== false) bar.createEl("button", { text: "Final record…", attr: { "aria-label": "One PDF with everything, the originals inside and a checksum" } }).onclick = () => new RecordModal(this.plugin, file).open();
     const b = bar.createEl("button", { text: locked ? "Unlock…" : "Lock" });
     b.onclick = () => {
-      if (!locked) { write((x) => lock(x, whenNow())); return; }
-      new PromptModal(this.plugin.app, "Unlock this experiment", "Reason (kept in the note)", "", (v) => write((x) => unlock(x, whenNow(), v))).open();
+      if (!locked) { write((x) => lock(x, whenNow(), this.plugin.settings.userName)); return; }
+      new PromptModal(this.plugin.app, "Unlock this experiment", "Reason (kept in the note)", "", (v) => write((x) => unlock(x, whenNow(), v, this.plugin.settings.userName))).open();
     };
   }
 
@@ -915,7 +920,7 @@ export async function updateElnInFile(app: App, file: TFile, mut: (d: ElnData) =
     if (d.status && d.status !== was) { const s = d.status; d.status = was; setStatus(d, s, whenNow(), lockCompleted); }
     status = d.status;
     ok = true;
-    return withEln(b, d);
+    return reseal(withEln(b, d), txt);
   });
   if (ok && status) await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { if (fm.status !== undefined || fm.tags !== undefined) fm.status = status; });
   return ok;
@@ -933,7 +938,8 @@ export async function noteInLog(app: App, file: TFile, mut: (d: ElnData) => void
     mut(x);
     if (x.locked === undefined) delete d.locked; else d.locked = x.locked;
     d.changes = x.changes; ok = true;
-    return withEln(b, d);
+    if (!isLocked(d)) delete d.seal;
+    return reseal(withEln(b, d), txt);
   });
   return ok;
 }
@@ -968,7 +974,7 @@ export async function duplicateExperiment(app: App, file: TFile, prefix: string)
   if (b && d0) {
     const d: ElnData = JSON.parse(JSON.stringify(d0)) as ElnData;
     d.code = code; d.date = date; d.status = "Planned";
-    delete d.started; delete d.finished; delete d.locked; delete d.changes;
+    delete d.started; delete d.finished; delete d.locked; delete d.seal; delete d.changes;
     for (const p of d.products ?? []) { delete p.mass_isolated; delete p.mmol_isolated; delete p.yield; }
     out = withEln(b, d, ["", `> Repeat of [[${file.basename}]]`]);
   }

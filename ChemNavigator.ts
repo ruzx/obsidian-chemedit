@@ -1,9 +1,10 @@
 // ChemNavigator.ts
-import { ItemView, WorkspaceLeaf, TFile, Notice, setIcon, requestUrl, parseYaml, moment } from 'obsidian';
+import { ItemView, WorkspaceLeaf, TFile, Notice, setIcon, parseYaml, moment } from 'obsidian';
+import { askOnline, openOnline } from './universal/plugin/net';
 import type ChemEditPlugin from './main';
 import { calculateMwOffline, getCompoundLibrary } from './SharedEln';
 import { ChemDataEngine } from './ChemDataEngine';
-import { setHtml, appendHtml } from './utils';
+import { createFile, setHtml, appendHtml } from './utils';
 
 export const CHEM_NAVIGATOR_VIEW_TYPE = "chem-navigator-view";
 
@@ -374,7 +375,7 @@ export class ChemNavigatorView extends ItemView {
                 const a = webGrid.createEl("a", { text, href: "#", attr: { style: "font-size: 11px; font-weight: 500; color: var(--text-accent); text-decoration: none;" }});
                 a.onmouseover = () => a.setCssStyles({ textDecoration: 'underline' });
                 a.onmouseout = () => a.setCssStyles({ textDecoration: 'none' });
-                a.onclick = (e) => { e.preventDefault(); window.open(urlTemplate.replace(/\{\{smiles\}\}/gi, encodeURIComponent(targetSmiles)), '_blank'); };
+                a.onclick = (e) => { e.preventDefault(); openOnline(urlTemplate.replace(/\{\{smiles\}\}/gi, encodeURIComponent(targetSmiles))); };
             };
             makeWebLink("PubChem", this.plugin.settings.contextUrl1);
             makeWebLink("MolPort", this.plugin.settings.contextUrl2);
@@ -647,7 +648,7 @@ export class ChemNavigatorView extends ItemView {
                     return;
                 }
                 const content = `---\ntags: [dashboard]\n---\n# ${proj} - Synthesis Dashboard\n\n\`\`\`synthesis-map\npath: ${this.plugin.settings.elnDirectory || ''}\nproject: ${proj === "Unassigned" ? "" : proj}\n\`\`\`\n`;
-                const newFile = await this.app.vault.create(filePath, content);
+                const newFile = await createFile(this.app, filePath, content);
                 this.app.workspace.getLeaf(false).openFile(newFile);
             };
 
@@ -885,7 +886,7 @@ export class ChemNavigatorView extends ItemView {
             resolveBtn.innerText = "Searching...";
             try {
                 let smi = "";
-                const fetcher = async (url: string) => { const r = await requestUrl(url); return r.status === 200 ? r : null; };
+                const fetcher = async (url: string) => { const r = await askOnline(url); return r.status === 200 ? r : null; };
 
                 // 1. Try OPSIN (Fastest for IUPAC)
                 try { const res = await fetcher(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(name)}.smi`); if(res) smi = res.text.trim(); } catch(e){}

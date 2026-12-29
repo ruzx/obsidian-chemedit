@@ -2,7 +2,7 @@
 import { App, MarkdownView, Notice, TFile, Menu, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import { calculateMwOffline, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
 import { takeStandardPhoto, saveMediaFile } from './SharedMedia';
-import { setHtml, getMarkdownViewForPath } from './utils';
+import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class PolymerCalculator {
     static calculate(data: any) {
@@ -137,7 +137,7 @@ export class PolymerElnRenderer {
             await fetchMws(data.monomers); await fetchMws(data.initiators); await fetchMws(data.agents); await fetchMws(data.components);
             data = PolymerCalculator.calculate(data);
 
-            const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+            const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
             const currentFile = view ? view.file : null;
             const expCode = data.code || (currentFile ? currentFile.basename : "POLY");
 
@@ -176,6 +176,7 @@ export class PolymerElnRenderer {
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -224,6 +225,7 @@ export class PolymerElnRenderer {
                 let info = ctx.getSectionInfo(el);
                 if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                 if (!info) return;
+                if (!sameBlock(view, ctx, info)) return;
                 const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                 try {
                     const yamlObj = parseYaml(blockText);
@@ -250,6 +252,7 @@ export class PolymerElnRenderer {
                 if (info) {
                     new PolymerMetaEditorModal(this.plugin.app, this.plugin, data, async (updatedYamlObj) => {
                         const newYaml = stringifyYaml(updatedYamlObj);
+                        if (!sameBlock(view, ctx, info, true)) return;
                         view.editor.replaceRange(`\`\`\`polymer-eln\n${newYaml}\`\`\``, {line: info.lineStart, ch: 0}, {line: info.lineEnd, ch: view.editor.getLine(info.lineEnd).length});
                     }).open();
                 }
@@ -438,6 +441,7 @@ export class PolymerElnRenderer {
                     if (!view || !info) return;
 
                     this.plugin.api.ketcher.openEditor(smiles || "", "smiles", (newData: string) => {
+                        if (!sameBlock(view, ctx, info)) return;
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
                             const yamlObj = parseYaml(blockText);

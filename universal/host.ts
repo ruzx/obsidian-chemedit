@@ -26,7 +26,7 @@ const ALIAS: Record<string, string> = { elnFolder: "elnDirectory", elnMediaFolde
 /** Defaults for Universal settings that the Ketcher plugin has never had. */
 export const UNI_DEFAULTS = {
   bondLength: 22, colorAtoms: true, maxWidth: 640, maxHeight: 420, photoMaxPx: 1600,
-  elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", stockLists: true, chemPaste: "auto", charMetrics: "hnmr, cnmr, hrms, ir, mp",
+  elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", backupEvery: "off", backupFolder: "", stockLists: true, chemPaste: "auto", charMetrics: "hnmr, cnmr, hrms, ir, mp",
   plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 } as const;
 

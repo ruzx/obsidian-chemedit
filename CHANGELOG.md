@@ -2,6 +2,32 @@
 
 What changed in each version of ChemEdit. Downloads are on the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases). How to use it: [ChemEdit guide](https://ruzx.github.io/chemedit-guide/).
 
+## 1.8.0
+
+- **Simple mode**: new users see only the everyday commands, menus, lab pages and settings. One switch in the settings, in the start window or in the command palette (*Simple mode on or off*) shows everything. If you already had ChemEdit settings, nothing changes for you.
+- **Easier start**: a small window after the first installation (command *Start: what would you like to do?*), and a draw button at the top right of each note, because Obsidian now hides the left bar in new vaults. A drawing made without an open note gets a new note.
+- **Drawings on the left**, in a frame as wide as the drawing. Setting *Position of drawings* puts them back in the middle.
+- **Dark Ketcher**: with a dark Obsidian theme, the drawing window is dark too (setting *Dark drawing window*). Obsidian's own button colours no longer reach into Ketcher.
+- **Readable colours**: bonds follow the text colour of the note, and a colour choice made for light pages is no longer used on dark ones.
+- **Show the calculation**: a button under the experiment table lists every number with its formula and values. It calculates each result a second time and marks a difference. The final record has the list too.
+- **What was sent online** (settings): every request, with time, service and text. The list stays on your device.
+- **One switch for online lookup**: when it is off, all lookups are refused, in one place in the code (`universal/plugin/net.ts`). The build stops if other code goes online.
+- **Open export**: one experiment or all as an `.eln` file (The ELN Consortium), with the note, files, structures (SDF), data and calculation.
+- **Locked experiments show changes**: the lock keeps who locked it and when, and a mark says *Unchanged since then* or *Changed after it was locked*, also when another program changed the note.
+- **Backups**: all experiments as one open `.eln` file, daily or weekly, checked after writing; the last five are kept. Off until you choose it in the settings. Command: *Back up all experiments now*.
+- **More drawing styles**: Totally Synthetic, Wiley, Synthesis/Synlett (Thieme), Adv. Synth. Catal. and Helvetica Chimica Acta, besides ACS and RSC.
+- **Styles follow the style sheets**: RSC, Wiley and Totally Synthetic now use the values of the real ChemDraw style sheets, also for SMILES drawings. ACS is unchanged.
+- **Inline commands are back**: *Draw new inline molecule* and *Edit inline molecule under cursor* were missing since 1.4.5.
+- **Embeds with a size**: `![[file.cdxml|400x300]]`.
+- **Old notes keep working**: each build now checks that every command, code block, setting and file type of earlier versions is still there (`compat-check.mjs`).
+- **Fixed**: changing the status in the lab workspace now locks the experiment like the button in the note.
+- **Fixed, new vault**: *Create blank ELN experiment* failed with "no such file or directory" when the ELN folder did not exist. The button now does the same as *New experiment* in the lab.
+- **Fixed**: a drawing inserted in the middle of a line starts its code block on a new line.
+- **Fixed, missing bonds**: when the same molecule was drawn twice and one copy was hidden (for example in the other view of a note), bonds to O, N and other heteroatoms and arrowheads could disappear.
+- **Fixed**: some lookups, such as *Copy IUPAC Name*, went online although *Online lookup* was off.
+- **Fixed**: when a molecular weight could not be calculated, the structure was sent to a website or the mass was a rough estimate. ChemEdit's own engine calculates it now; a mass is never guessed.
+- **Fixed, saving**: a change in a table, calculator or drawing finds its block by content, not by line number. If the note changed at the same time (typing above it, Sync, another pane), it still reaches the right block, or ChemEdit writes nothing and says so. Before, it could overwrite other lines.
+
 ## 1.7.1
 
 - **Fixed, stereo**: SMILES keeps cis/trans on rings (for example *cis*-1,4-cyclohexanediol, tropine) and E/Z in large rings; before, it could be lost or drawn as the other form. Found by comparing 14,200 public molecules with RDKit.

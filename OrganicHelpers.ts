@@ -1,6 +1,6 @@
 // OrganicHelpers.ts
 import { App, MarkdownView, Notice, Menu, parseYaml, stringifyYaml } from 'obsidian';
-import { setHtml, getMarkdownViewForPath } from './utils';
+import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class OrgHelperCalculator {
     static calculate(data: any) {
@@ -484,6 +484,7 @@ export class OrganicHelpersRenderer {
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);

@@ -1,6 +1,7 @@
 // BioEln.ts
 import { App, MarkdownView, Notice, Menu, parseYaml, stringifyYaml } from 'obsidian';
-import { setHtml, getMarkdownViewForPath } from './utils';
+import { openOnline } from './universal/plugin/net';
+import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class BioCalculator {
     static calculate(data: any) {
@@ -522,6 +523,7 @@ export class BioElnRenderer {
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -559,11 +561,12 @@ export class BioElnRenderer {
                         const idx = parseInt(elNode.dataset.idx || '0', 10);
                         const currentState = elNode.dataset.state === 'true';
 
-                        const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+                        const view = getMarkdownViewForPath(this.plugin.app, ctx.sourcePath);
                         let info = ctx.getSectionInfo(el);
                         if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                         
                         if (view && info) {
+                            if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
                                 let yamlObj = parseYaml(blockText);
@@ -590,13 +593,13 @@ export class BioElnRenderer {
             };
 
             if (data.type === 'oligo_analyzer' && data.sequence) {
-                createActionBarBtn("🔍 BLAST", () => window.open(`https://blast.ncbi.nlm.nih.gov/Blast.cgi?PAGE=Nucleotides&QUERY=${data.sequence}`, '_blank'));
+                createActionBarBtn("🔍 BLAST", () => openOnline(`https://blast.ncbi.nlm.nih.gov/Blast.cgi?PAGE=Nucleotides&QUERY=${data.sequence}`));
                 createActionBarBtn("📄 FASTA", () => {
                     navigator.clipboard.writeText(`>${data.title || 'Sequence'}\n${data.sequence}`);
                     new Notice("Copied as FASTA format!");
                 });
             } else if (data.type === 'pcr') {
-                createActionBarBtn("🌡️ NEB Tm Calc", () => window.open(`https://tmcalculator.neb.com/`, '_blank'));
+                createActionBarBtn("🌡️ NEB Tm Calc", () => openOnline(`https://tmcalculator.neb.com/`));
             }
 
             // Generic copy button

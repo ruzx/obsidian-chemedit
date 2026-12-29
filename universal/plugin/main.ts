@@ -13,6 +13,7 @@ export interface UniSettings {
   elnFolderNotes: boolean; elnInboxFolder: string; elnInboxAuto: boolean; journalStyle: string; labFeaturesOpen?: boolean;
   plan: { skin: string; edges: string; density: string; formula: string; layout: string };
   lastSystem?: { phase: string; a: string; b: string; ratio: string; additive: string };
+  simpleMode: boolean;
   [k: string]: unknown;
 }
 

@@ -1,7 +1,7 @@
 {
   "id": "chemedit",
   "name": "ChemEdit",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "minAppVersion": "1.7.2",
   "description": "Chemistry editor (Ketcher) and electronic lab notebook (ELN): draw chemical structures, molecules and reactions, open ChemDraw files, search by structure. SMILES, MOL, CDXML. English, Chinese, Spanish, Japanese, Hindi.",
   "author": "Ruzal Sitdikov",
