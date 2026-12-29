@@ -439,6 +439,35 @@ function orientComponent(g: Graph, comp: number[]) {
   }
 }
 
+/**
+ * E/Z inside a large ring: fold one end of the double bond to the other side of the line between its ring
+ * neighbours. If that does not give the wanted form, the bond is marked as undefined rather than drawn wrongly.
+ */
+function foldRingBond(g: Graph, b: ChemDoc["bonds"][number], ra: number, rb: number, cis: boolean) {
+  const onRing = (from: number, to: number, not: number) => {
+    const seen = new Set([not, from]), q = [from];
+    for (let i = 0; i < q.length; i++) for (const { nb } of g.adj.get(q[i])!) { if (nb === to) return true; if (!seen.has(nb)) { seen.add(nb); q.push(nb); } }
+    return false;
+  };
+  const ends = [[b.a, b.b], [b.b, b.a]].sort((x, y) => g.adj.get(x[0])!.length - g.adj.get(y[0])!.length);
+  for (const [v, u] of ends) {
+    const others = g.adj.get(v)!.map((x) => x.nb).filter((n) => n !== u);
+    const ring = others.filter((n) => onRing(n, u, v));
+    if (ring.length !== 1) continue;
+    const V = g.atomById.get(v)!, U = g.atomById.get(u)!, W = g.atomById.get(ring[0])!;
+    const moved = [v], seen = new Set([v, ring[0], u]);
+    const q = others.filter((n) => n !== ring[0]);
+    for (const n of q) seen.add(n);
+    for (let i = 0; i < q.length; i++) { moved.push(q[i]); for (const { nb } of g.adj.get(q[i])!) if (!seen.has(nb)) { seen.add(nb); q.push(nb); } }
+    const ax = norm(W.x - U.x, W.y - U.y), dot = (V.x - U.x) * ax.x + (V.y - U.y) * ax.y;
+    const dx = 2 * (U.x + dot * ax.x - V.x), dy = 2 * (U.y + dot * ax.y - V.y);
+    for (const id of moved) { const p = g.atomById.get(id)!; p.x += dx; p.y += dy; }
+    if (sameSide(g, b.a, b.b, ra, rb) === cis) return;
+    for (const id of moved) { const p = g.atomById.get(id)!; p.x -= dx; p.y -= dy; }
+  }
+  b.stereo = 4;
+}
+
 /** Apply E/Z requests by reflecting substituent subtrees. */
 function applyEZ(doc: ChemDoc, g: Graph) {
   for (const b of doc.bonds) {
@@ -458,7 +487,7 @@ function applyEZ(doc: ChemDoc, g: Graph) {
         if (!side.has(nb)) { side.add(nb); st.push(nb); }
       }
     }
-    if (ring) continue;
+    if (ring) { foldRingBond(g, b, ra, rb, cis); continue; }
     const A = g.atomById.get(b.a)!, B = g.atomById.get(b.b)!;
     const ax = norm(B.x - A.x, B.y - A.y);
     for (const id of side) {

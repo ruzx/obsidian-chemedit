@@ -5,7 +5,7 @@ import {
   Atom, Bond, ChemDoc, Graph, addAtom, addBond, buildGraph, emptyDoc, hydrogenCount, components,
 } from "./model";
 import { findRings, RingInfo, perceiveAromaticity } from "./rings";
-import { ecRanks, isStereoDoubleBond, parityFromDrawing, sameSide, canonRanks } from "./stereo";
+import { ecRanks, stereoCentres, isStereoDoubleBond, parityFromDrawing, sameSide, canonRanks } from "./stereo";
 
 export type Role = "r" | "a" | "p";
 export interface ParsedSmiles {
@@ -252,7 +252,7 @@ export function kekulize(doc: ChemDoc, g: Graph, aromaticAtoms: Set<number>) {
 
 export interface WriteOptions { stereo?: boolean; aromatic?: boolean }
 
-interface WCtx { ri: RingInfo; ranks: Map<number, number>; canon: Map<number, number>; aromAtoms: Set<number>; aromBonds: Set<number>; stereo: boolean }
+interface WCtx { ri: RingInfo; ranks: Map<number, number>; canon: Map<number, number>; centres: Set<number>; aromAtoms: Set<number>; aromBonds: Set<number>; stereo: boolean }
 
 export function writeSmiles(doc: ChemDoc, opts: WriteOptions = {}): string {
   const aromatic = opts.aromatic !== false;
@@ -280,7 +280,7 @@ function writeSmilesRaw(doc: ChemDoc, stereo: boolean, aromatic: boolean): strin
   const ranks = ecRanks(doc, g);
   const ar = aromatic ? perceiveAromaticity(doc, g, ri) : { aromAtoms: new Set<number>(), aromBonds: new Set<number>() };
   const canon = canonRanks(doc, g, ar.aromAtoms, atomicNumber, (a) => hydrogenCount(g, a));
-  const ctx: WCtx = { ri, ranks, canon, aromAtoms: ar.aromAtoms, aromBonds: ar.aromBonds, stereo };
+  const ctx: WCtx = { ri, ranks, canon, centres: stereoCentres(doc, g, ri, ranks, (a) => hydrogenCount(g, a)), aromAtoms: ar.aromAtoms, aromBonds: ar.aromBonds, stereo };
   const roleOf = reactionRoles(doc, comps);
   const write = (cs: number[][]) => cs.map((c) => componentSmiles(doc, g, ctx, c)).join(".");
   if (roleOf) {
@@ -368,7 +368,10 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
   // canonical start: lowest canonical rank (terminal carbon where possible)
   const deg1 = comp.filter((id) => g.adj.get(id)!.length === 1);
   const ringAtoms = comp.filter((id) => ri.atomRings.has(id));
-  const pool = deg1.length ? deg1 : ringAtoms.length ? ringAtoms : comp;
+  // a ring double bond with E/Z needs a written bond at each end, so do not start (and close the ring) there
+  const ez = new Set(stereo && !deg1.length ? doc.bonds.filter((b) => comp.includes(b.a) && isStereoDoubleBond(doc, g, ri, b.id, ranks)).flatMap((b) => [b.a, b.b]) : []);
+  const free = ringAtoms.filter((id) => !ez.has(id));
+  const pool = deg1.length ? deg1 : free.length ? free : ringAtoms.length ? ringAtoms : comp;
   let start = pool[0];
   for (const id of pool) if (canon.get(id)! < canon.get(start)!) start = id;
   const byRank = (x: { nb: number }, y: { nb: number }) => canon.get(x.nb)! - canon.get(y.nb)!;
@@ -443,14 +446,15 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
   }
 
   // pass 2: emit
+  const centres = stereo ? ctx.centres : new Set<number>();
   const digitOf = new Map<number, number>(); // bond id -> digit
   const used = new Set<number>();
   const emitted = new Set<number>();
   const bondSym = (b: Bond, from: number): string => {
-    if (aromBonds.has(b.id)) return "";
-    if (b.order === 2) return "=";
-    if (b.order === 3) return "#";
     const dv = dirVal.get(b.id);
+    if (aromBonds.has(b.id) && dv === undefined) return "";
+    if (b.order === 2 && dv === undefined) return "=";
+    if (b.order === 3) return "#";
     if (dv !== undefined) {
       const tp = parent.get(b.b) === b.a ? b.a : b.b;
       const v = tp === from ? dv : -dv;
@@ -491,11 +495,7 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
     }
     let chiral: string | null = null;
     if (stereo && h <= 1) {
-      const hasWedge = g.adj.get(u)!.some(({ bond }) => bond.a === u && (bond.stereo === 1 || bond.stereo === 6));
-      const heavy = g.adj.get(u)!.length;
-      const nbRanks = g.adj.get(u)!.map((x) => ranks.get(x.nb));
-      const distinct = new Set(nbRanks).size === nbRanks.length;
-      if (hasWedge && heavy + h === 4 && distinct) {
+      if (centres.has(u)) {
         const ord = [...nbOrder];
         if (h === 1) ord.push(-1);
         ord.push(...ringPartners, ...children.get(u)!);

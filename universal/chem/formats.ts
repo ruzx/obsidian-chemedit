@@ -1129,6 +1129,8 @@ export function writeKet(src: ChemDoc): string {
       const o: KetAtom = { label: a.el === "*" ? "C" : a.el, location: [+a.x.toFixed(4), +(-a.y).toFixed(4), 0] };
       if (a.charge) o.charge = a.charge;
       if (a.isotope) o.isotope = a.isotope;
+      // only for hydrogens that a reader could not guess (NaH)
+      if (a.hCount !== undefined && a.el !== "*" && a.hCount !== hydrogenCount(g, { ...a, hCount: undefined })) o.implicitHCount = a.hCount;
       return o;
     });
     const bonds = doc.bonds.filter((b) => idx.has(b.a)).map((b) => {

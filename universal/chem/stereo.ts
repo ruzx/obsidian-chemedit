@@ -61,12 +61,13 @@ export function sameSide(g: Graph, u: number, v: number, p: number, q: number): 
 }
 
 /** Simple extended-connectivity ranks for symmetry checks. */
-export function ecRanks(d: ChemDoc, g: Graph, iterations = 4): Map<number, number> {
+export function ecRanks(d: ChemDoc, g: Graph, iterations = d.atoms.length): Map<number, number> {
   let rank = new Map<number, number>();
   for (const a of d.atoms) {
     const deg = g.adj.get(a.id)!.length;
-    rank.set(a.id, (a.el.charCodeAt(0) * 31 + (a.el.charCodeAt(1) || 0)) * 100 + deg * 10 + (a.charge + 5));
+    rank.set(a.id, (a.el.charCodeAt(0) * 31 + (a.el.charCodeAt(1) || 0)) * 100 + deg * 10 + (a.charge + 5) + (a.isotope ?? 0) * 7919);
   }
+  let classes = new Set(rank.values()).size;
   for (let it = 0; it < iterations; it++) {
     const next = new Map<number, number>();
     for (const a of d.atoms) {
@@ -76,8 +77,45 @@ export function ecRanks(d: ChemDoc, g: Graph, iterations = 4): Map<number, numbe
       next.set(a.id, h);
     }
     rank = next;
+    // stop when another round tells no more atoms apart
+    const n = new Set(rank.values()).size;
+    if (n === classes) break;
+    classes = n;
   }
   return rank;
+}
+
+/**
+ * Centres whose configuration can be written. A centre with two equal neighbours still counts when these
+ * lead to another drawn centre: cis/trans on a ring (1,4-cyclohexanediol, tropine) or a meso-type chain.
+ */
+export function stereoCentres(d: ChemDoc, g: Graph, ri: RingInfo, ranks: Map<number, number>, hOf: (a: Atom) => number): Set<number> {
+  const drawn = new Set<number>(), out = new Set<number>(), maybe: number[] = [];
+  for (const b of d.bonds) if (b.stereo === 1 || b.stereo === 6) drawn.add(b.a);
+  for (const id of drawn) {
+    const nbs = g.adj.get(id)!, h = hOf(g.atomById.get(id)!);
+    if (h > 1 || nbs.length + h !== 4) { drawn.delete(id); continue; }
+    const kinds = new Map<number, number[]>();
+    for (const { nb } of nbs) { const r = ranks.get(nb)!; kinds.set(r, [...(kinds.get(r) ?? []), nb]); }
+    if (kinds.size === nbs.length) out.add(id);
+    else if ([...kinds.values()].every((k) => k.length < 3)) maybe.push(id); else drawn.delete(id);
+  }
+  // atoms reached from `from` without passing `centre`
+  const side = (centre: number, from: number) => {
+    const seen = new Set([centre, from]), q = [from];
+    for (let i = 0; i < q.length; i++) for (const { nb } of g.adj.get(q[i])!) if (!seen.has(nb)) { seen.add(nb); q.push(nb); }
+    return q;
+  };
+  for (const id of maybe) {
+    const nbs = g.adj.get(id)!.map((x) => x.nb);
+    const pairs = nbs.flatMap((a, i) => nbs.slice(i + 1).filter((b) => ranks.get(a) === ranks.get(b)).map((b) => [a, b]));
+    if (pairs.every(([a, b]) => {
+      const shared = (ri.atomRings.get(id) ?? []).some((r) => ri.rings[r].includes(a) && ri.rings[r].includes(b));
+      const reach = shared ? new Set((ri.atomRings.get(id) ?? []).filter((r) => ri.rings[r].includes(a)).flatMap((r) => [...ri.rings[r]])) : new Set(side(id, a));
+      return [...reach].some((x) => x !== id && drawn.has(x));
+    })) out.add(id);
+  }
+  return out;
 }
 
 /** Double bonds that can carry E/Z (geometric) stereo. */
