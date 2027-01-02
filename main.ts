@@ -111,12 +111,13 @@ export default class ChemEditPlugin extends Plugin {
         await this.loadSettings();
         setLanguage(this.settings.language, obsidianLanguage());
         this.register(captureErrors());
-        this.addSettingTab(new ChemEditSettingTab(this.app, this));
         this.renderer = new ChemRenderer(this);
         this.uni = createUniHost(this);
         setupOnline(this.app, () => this.settings.onlineLookup);
         setJournalStyle(this.settings.drawingStyle);
         this.api = buildChemEditAPI(this);
+        // Obsidian 1.13 and later read all settings at once here, so everything they use must exist already
+        this.addSettingTab(new ChemEditSettingTab(this.app, this));
 
         this.setupIcons();
         this.refreshRibbonIcons();

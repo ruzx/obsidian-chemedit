@@ -14,7 +14,7 @@ export interface CanvasNode {
 export interface CanvasApi {
   selection: Set<CanvasNode>; x?: number; y?: number; zoom?: number;
   nodes?: Map<string, CanvasNode>; canvasEl?: HTMLElement; readonly?: boolean; isHoldingSpace?: boolean;
-  createTextNode(o: { pos: { x: number; y: number }; size: { width: number; height: number }; text: string; save?: boolean }): unknown;
+  createTextNode(o: { pos: { x: number; y: number }; size: { width: number; height: number }; text: string; save?: boolean; focus?: boolean }): unknown;
   createFileNode(o: { file: TFile; pos: { x: number; y: number }; size: { width: number; height: number }; save?: boolean }): unknown;
   removeNode(n: CanvasNode): void;
   requestSave(): void;

@@ -159,7 +159,8 @@ export function settleOnCanvas(plugin: ChemEditPlugin, view: Model3DView): (() =
     const b = press; press = null;
     if (e.type !== "pointerup" || !b || controlAt(e) !== b) return;
     e.stopPropagation();
-    if (b.matches("select")) { try { (b as HTMLSelectElement).showPicker(); } catch { b.focus(); } }
+    const list = b.matches("select") ? b.closest("select") : null;
+    if (list) { try { list.showPicker(); } catch { b.focus(); } }
     else b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }));
     swallow = true;
   };
@@ -277,7 +278,7 @@ export function beside(canvas: { nodes?: Map<string, unknown> }, from: { x: numb
 export async function show3DOnCanvas(plugin: ChemEditPlugin, canvas: CanvasApi, nodes: CanvasNode[]) {
   if (canvas.readonly) { new Notice("This canvas is locked."); return; }
   const add = (text: string, pos: { x: number; y: number }, h = HEIGHT) => {
-    canvas.createTextNode({ pos, size: { width: WIDTH, height: h }, text, save: true });
+    canvas.createTextNode({ pos, size: { width: WIDTH, height: h }, text, save: true, focus: false }); // focus would open the card as text
     canvas.requestSave();
   };
   const hint = () => new Notice("Click the 3D card once, then drag in it to turn the structure. Its top bar moves the card.", 7000);

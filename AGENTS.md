@@ -24,18 +24,6 @@ Chemistry gets better when there are different tools, each with its own ideas. T
 - Notes, files and data of users must never change without their action.
 - No user scripts: the script engine was removed in 1.10.0 because running text as code lowers the rating.
 
-## Rules for a good rating in the Obsidian directory
+## Before a release
 
-Obsidian checks every release. Warnings lower the rating. Before each release run `node tools/obsidian-check/check.mjs .`: it must say "no errors, no warnings".
-
-- No `fs`, `child_process` or other Node modules. Files only through the vault API. Never start another program.
-- No `eval` and no `new Function`. Obsidian says that running text as code weighs heavily.
-- No `globalThis`, also not in a type (`typeof window` has the same type). Use `window` or `activeWindow`.
-- No `document.createElement`, also not on `ownerDocument`. Use `createEl`, `createDiv`, `createSpan`, `createSvg`.
-- No `innerHTML`. No `any`: give data from notes and libraries a type. Remove unused imports and needless `as`.
-- Fixed styles go into the CSS file as classes, not into `style` or `setCssStyles`. No `!important`, no property `all`.
-- `npm audit` finds nothing. Settings are described with `getSettingDefinitions()`.
-- README, LICENSE and CONTRIBUTING.md exist. Issues get an answer: closed issues and regular releases also count.
-- The release is built by GitHub Actions from the tagged commit, with attestation, so that Obsidian can rebuild `main.js` byte for byte.
-- `main.js` over 5 MB gives one warning (Obsidian Sync Standard cannot sync it). ChemEdit with Ketcher cannot avoid it: Ketcher alone is larger.
-- Listing vault files and using the clipboard are only "recommendations". Keep them few and explained in the README.
+Follow `ChemEdit Universal/ignore/obsidian-check/RULES.md` and run `CHECK.cmd` there. That folder is only on the author's computer, not in Git. Start the built plugin once in the real Obsidian.
