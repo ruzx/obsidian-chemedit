@@ -38,7 +38,7 @@ export function structureAt(plugin: ChemEditPlugin, ed: Editor, langs: string[])
   if (start >= 0) for (let i = Math.max(cur, start + 1); i < ed.lineCount(); i++) if (/^\s*(?:>\s*)*(`{3,}|~{3,})\s*$/.test(ed.getLine(i))) { end = i; break; }
   if (start >= 0 && end > start) {
     const body = ed.getRange({ line: start + 1, ch: 0 }, { line: end, ch: 0 })
-      .split(/\r?\n/).filter((l) => !/^\s*(style|hydrogens|labels|height|spin)\s*:/i.test(l)).join("\n").trim();
+      .split(/\r?\n/).filter((l) => !/^\s*(style|hydrogens|labels|height|spin|turn|zoom)\s*:/i.test(l)).join("\n").trim();
     try { const d = parseAny(body); if (!isEmpty(d)) return d; } catch { /* unreadable block */ }
   }
   const hit = inlineAt(ed.getLine(cur), ed.getCursor().ch, String(plugin.settings.inlineSmilesPrefix ?? ""), true);

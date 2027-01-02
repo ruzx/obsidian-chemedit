@@ -1,9 +1,13 @@
 // AnalyticalEln.ts
 import { parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { errMsg } from './universal/chem/util';
+import { type AnalyticalData, quoteSmiles, typedValue, setField, type FieldValue } from './elntypes';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class AnalyticalCalculator {
-    static calculate(data: any) {
+    static calculate(data: AnalyticalData): AnalyticalData {
         if (!data.type) data.type = 'calibration';
 
         // 1. CALIBRATION CURVE
@@ -11,23 +15,22 @@ export class AnalyticalCalculator {
             if (!data.standards) data.standards = [];
             if (!data.samples) data.samples = [];
 
-            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0, sumYY = 0, n = 0;
-            data.standards.forEach((std: any) => {
+            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0, n = 0;
+            data.standards.forEach((std) => {
                 if (std.conc !== undefined && std.area !== undefined && std.exclude !== true) {
-                    sumX += std.conc; sumY += std.area; sumXY += std.conc * std.area; sumXX += std.conc * std.conc; sumYY += std.area * std.area; n++;
+                    sumX += std.conc; sumY += std.area; sumXY += std.conc * std.area; sumXX += std.conc * std.conc; n++;
                 }
             });
 
             if (n > 1) {
                 const denominator = (n * sumXX - sumX * sumX);
                 if (denominator !== 0) {
-                    data.slope = (n * sumXY - sumX * sumY) / denominator;
-                    data.intercept = (sumY - data.slope * sumX) / n;
+                    const slope = data.slope = (n * sumXY - sumX * sumY) / denominator, intercept = data.intercept = (sumY - slope * sumX) / n;
                     const meanY = sumY / n;
                     let ssTot = 0, ssRes = 0;
-                    data.standards.forEach((std: any) => {
+                    data.standards.forEach((std) => {
                         if (std.conc !== undefined && std.area !== undefined && std.exclude !== true) {
-                            const predY = data.slope * std.conc + data.intercept;
+                            const predY = slope * std.conc + intercept;
                             ssTot += Math.pow(std.area - meanY, 2); ssRes += Math.pow(std.area - predY, 2);
                         }
                     });
@@ -35,11 +38,12 @@ export class AnalyticalCalculator {
                 }
             } else { data.slope = null; data.intercept = null; data.r_squared = null; }
 
-            if (data.slope && data.slope !== 0) {
-                data.samples.forEach((samp: any) => {
+            const { slope, intercept } = data;
+            if (slope && intercept !== null) {
+                data.samples.forEach((samp) => {
                     samp.dilution_factor = samp.dilution_factor || 1;
                     if (samp.area !== undefined) {
-                        samp.vial_conc = (samp.area - data.intercept) / data.slope;
+                        samp.vial_conc = (samp.area - intercept) / slope;
                         samp.original_conc = samp.vial_conc * samp.dilution_factor;
                     }
                 });
@@ -51,7 +55,7 @@ export class AnalyticalCalculator {
             if (!data.targets) data.targets = [];
             const stock = data.stock_conc || 0;
             if (stock > 0) {
-                data.targets.forEach((t: any) => {
+                data.targets.forEach((t) => {
                     if (t.target_conc && t.target_vol) {
                         t.stock_vol = (t.target_conc * t.target_vol) / stock;
                         t.diluent_vol = t.target_vol - t.stock_vol;
@@ -86,7 +90,7 @@ export class AnalyticalCalculator {
             if (!data.standards) data.standards = [];
             let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0, n = 0;
 
-            data.standards.forEach((std: any) => {
+            data.standards.forEach((std) => {
                 if (std.added_conc !== undefined && std.area !== undefined && std.exclude !== true) {
                     sumX += std.added_conc; sumY += std.area; sumXY += std.added_conc * std.area; sumXX += std.added_conc * std.added_conc; n++;
                 }
@@ -95,10 +99,9 @@ export class AnalyticalCalculator {
             if (n > 1) {
                 const denominator = (n * sumXX - sumX * sumX);
                 if (denominator !== 0) {
-                    data.slope = (n * sumXY - sumX * sumY) / denominator;
-                    data.intercept = (sumY - data.slope * sumX) / n;
+                    const slope = data.slope = (n * sumXY - sumX * sumY) / denominator, intercept = data.intercept = (sumY - slope * sumX) / n;
                     // X-intercept absolute value is the unknown concentration
-                    data.calculated_unknown_conc = Math.abs(data.intercept / data.slope);
+                    data.calculated_unknown_conc = Math.abs(intercept / slope);
                 }
             } else { data.calculated_unknown_conc = null; }
         }
@@ -108,30 +111,23 @@ export class AnalyticalCalculator {
 }
 
 export class AnalyticalElnRenderer {
-    plugin: any;
-    constructor(plugin: any) { this.plugin = plugin; }
+    plugin: ChemEditPlugin;
+    constructor(plugin: ChemEditPlugin) { this.plugin = plugin; }
 
-    async renderAnalyticalBlock(source: string, el: HTMLElement, ctx: any) {
+    async renderAnalyticalBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
         
         const wrapper = el.createDiv();
         const themeColor = "#3b82f6"; 
         const bdColor = "var(--background-modifier-border)";
 
-        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.addClass("ce-k-wrapper"); 
         wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
-        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "20px", boxShadow: "0 4px 12px rgba(0, 0, 0, 0.05)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
+        wrapper.addClass("ce-k-wrapper2");
 
         try {
-            const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match, p1) => {
-                let s = p1.trim(); if (!s) return match;
-                let comment = ""; const commentMatch = s.match(/(\s+#.*)$/);
-                if (commentMatch) { comment = commentMatch[1]; s = s.substring(0, s.length - comment.length).trim(); }
-                if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.substring(1, s.length - 1);
-                s = s.replace(/\\"/g, '"'); s = s.replace(/'/g, "''"); 
-                return `smiles: '${s}'${comment}`;
-            });
+            const safeSource = quoteSmiles(source);
             
-            let data = parseYaml(safeSource);
+            let data = parseYaml(safeSource) as AnalyticalData;
             if (!data) throw new Error("Empty YAML Data.");
             data = AnalyticalCalculator.calculate(data);
 
@@ -141,7 +137,7 @@ export class AnalyticalElnRenderer {
                 <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">${data.type.replace(/_/g, ' ')}</div>
             </div>`;
 
-            const formatNum = (num: any, dec: number = 2) => {
+            const formatNum = (num: unknown, dec: number = 2) => {
                 const n = Number(num);
                 if (isNaN(n)) return '-';
                 if (n === 0) return '0';
@@ -149,13 +145,13 @@ export class AnalyticalElnRenderer {
                 return (n % 1 === 0 && dec !== 0) ? n.toString() : n.toFixed(dec);
             };
 
-            const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number'|'text' = 'number', customHtml?: string, extraStyle="") => {
+            const makeEditableTd = (type: string, i: number, key: string, val: FieldValue, inputType: 'number'|'text' = 'number', customHtml?: string, extraStyle="") => {
                 let cellHtml = customHtml !== undefined ? customHtml : (inputType === 'number' ? formatNum(val) : (val||'-'));
                 let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<td class="ana-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 6px 10px; cursor: text; border-bottom: 1px solid ${bdColor}; ${extraStyle}">${cellHtml}</td>`;
             };
 
-            const makeEditableRoot = (key: string, val: any, inputType = 'number', unit = "") => {
+            const makeEditableRoot = (key: string, val: FieldValue, inputType = 'number', unit = "") => {
                 const displayVal = val !== undefined ? (inputType==='number' ? formatNum(val) : val) : '-';
                 const rawVal = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<span class="ana-editable" data-type="root" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawVal}" title="Double-click to edit" style="cursor: text; border-bottom: 2px dotted ${themeColor}; font-weight: bold; color: var(--text-normal); padding: 0 2px;">${displayVal}${unit}</span>`;
@@ -170,11 +166,11 @@ export class AnalyticalElnRenderer {
                 <div style="display: flex; gap: 10px; margin-bottom: 15px;">
                     <div style="flex: 1; background: var(--background-secondary-alt); padding: 10px; border-radius: 6px; text-align:center; border: 1px solid ${bdColor};">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Linear Equation</div>
-                        <div style="font-size:14px; font-weight:bold; color:#3b82f6;">y = ${formatNum(data.slope, 4)}x ${data.intercept >= 0 ? '+' : '-'} ${formatNum(Math.abs(data.intercept), 4)}</div>
+                        <div style="font-size:14px; font-weight:bold; color:#3b82f6;">y = ${formatNum(data.slope, 4)}x ${(data.intercept ?? 0) >= 0 ? '+' : '-'} ${formatNum(Math.abs(data.intercept ?? 0), 4)}</div>
                     </div>
                     <div style="flex: 1; background: var(--background-secondary-alt); padding: 10px; border-radius: 6px; text-align:center; border: 1px solid ${bdColor};">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">R-Squared (R²)</div>
-                        <div style="font-size:16px; font-weight:bold; color:${data.r_squared >= 0.99 ? 'var(--text-success)' : 'var(--text-warning)'};">${formatNum(data.r_squared, 4)}</div>
+                        <div style="font-size:16px; font-weight:bold; color:${(data.r_squared ?? 0) >= 0.99 ? 'var(--text-success)' : 'var(--text-warning)'};">${formatNum(data.r_squared, 4)}</div>
                     </div>
                 </div>`;
 
@@ -183,7 +179,7 @@ export class AnalyticalElnRenderer {
                     <tr style="background-color: var(--background-secondary); border-bottom: 2px solid ${bdColor};">
                         <th style="padding: 8px;">Standard</th><th style="padding: 8px;">Conc [${u}]</th><th style="padding: 8px;">Response</th><th style="padding: 8px; text-align:center;">Use</th>
                     </tr>`;
-                data.standards.forEach((std: any, i: number) => {
+                data.standards.forEach((std, i: number) => {
                     const isEx = std.exclude ? `<span style="color:var(--text-error); font-size:10px; font-weight:bold;">EXCLUDED</span>` : `✅`;
                     html += `<tr style="border-bottom: 1px solid var(--background-modifier-border-hover); ${std.exclude ? 'opacity: 0.5;' : ''}">
                         ${makeEditableTd('standards', i, 'name', std.name, 'text', std.name, "font-weight:600;")}
@@ -200,7 +196,7 @@ export class AnalyticalElnRenderer {
                         <tr style="background-color: var(--background-secondary); border-bottom: 2px solid ${bdColor};">
                             <th style="padding: 8px;">Sample</th><th style="padding: 8px;">Dil. Factor</th><th style="padding: 8px;">Response</th><th style="padding: 8px; color:#3b82f6;">Original Conc [${u}]</th>
                         </tr>`;
-                    data.samples.forEach((samp: any, i: number) => {
+                    data.samples.forEach((samp, i: number) => {
                         html += `<tr>
                             ${makeEditableTd('samples', i, 'name', samp.name, 'text', samp.name, "font-weight:600;")}
                             ${makeEditableTd('samples', i, 'dilution_factor', samp.dilution_factor || 1, 'number')}
@@ -227,7 +223,7 @@ export class AnalyticalElnRenderer {
                     <tr style="background-color: var(--background-secondary); border-bottom: 2px solid ${bdColor};">
                         <th style="padding: 8px;">Target Conc [${u}]</th><th style="padding: 8px;">Target Vol</th><th style="padding: 8px; color:#3b82f6;">Stock to Add</th><th style="padding: 8px; color:#3b82f6;">Diluent to Add</th>
                     </tr>`;
-                data.targets.forEach((t: any, i: number) => {
+                data.targets.forEach((t, i: number) => {
                     html += `<tr>
                         ${makeEditableTd('targets', i, 'target_conc', t.target_conc, 'number', undefined, "font-weight:bold; color:var(--text-normal);")}
                         ${makeEditableTd('targets', i, 'target_vol', t.target_vol, 'number')}
@@ -284,7 +280,7 @@ export class AnalyticalElnRenderer {
                 <div style="display: flex; gap: 10px; margin-bottom: 15px;">
                     <div style="flex: 1; background: var(--background-secondary-alt); padding: 10px; border-radius: 6px; text-align:center; border: 1px solid ${bdColor};">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Regression Line</div>
-                        <div style="font-size:14px; font-weight:bold; color:#3b82f6;">y = ${formatNum(data.slope, 4)}x ${data.intercept >= 0 ? '+' : '-'} ${formatNum(Math.abs(data.intercept), 4)}</div>
+                        <div style="font-size:14px; font-weight:bold; color:#3b82f6;">y = ${formatNum(data.slope, 4)}x ${(data.intercept ?? 0) >= 0 ? '+' : '-'} ${formatNum(Math.abs(data.intercept ?? 0), 4)}</div>
                     </div>
                     <div style="flex: 1; background: var(--background-primary); padding: 10px; border-radius: 6px; text-align:center; border: 2px solid ${themeColor};">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Calculated Unknown Conc.</div>
@@ -297,7 +293,7 @@ export class AnalyticalElnRenderer {
                     <tr style="background-color: var(--background-secondary); border-bottom: 2px solid ${bdColor};">
                         <th style="padding: 8px;">Added Conc [${u}]</th><th style="padding: 8px;">Response (Area)</th><th style="padding: 8px; text-align:center;">Use</th>
                     </tr>`;
-                data.standards.forEach((std: any, i: number) => {
+                data.standards.forEach((std, i: number) => {
                     const isEx = std.exclude ? `<span style="color:var(--text-error); font-size:10px; font-weight:bold;">EXCLUDED</span>` : `✅`;
                     html += `<tr style="border-bottom: 1px solid var(--background-modifier-border-hover); ${std.exclude ? 'opacity: 0.5;' : ''}">
                         ${makeEditableTd('standards', i, 'added_conc', std.added_conc, 'number')}
@@ -327,7 +323,7 @@ export class AnalyticalElnRenderer {
                         <tr style="background-color: var(--background-secondary); border-bottom: 2px solid ${bdColor};">
                             <th style="padding: 8px;">Time (min)</th><th style="padding: 8px;">% B (or °C)</th>
                         </tr>`;
-                    data.gradient.forEach((g: any, i: number) => {
+                    data.gradient.forEach((g, i: number) => {
                         html += `<tr>
                             ${makeEditableTd('gradient', i, 'time', g.time, 'number', undefined, "font-weight:bold; border-bottom: 1px solid " + bdColor + ";")}
                             ${makeEditableTd('gradient', i, 'b_percent', g.b_percent, 'number', undefined, "border-bottom: 1px solid " + bdColor + ";")}
@@ -366,7 +362,7 @@ export class AnalyticalElnRenderer {
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
+                    input.addClass("ce-k-input");
                     
                     target.appendChild(input); input.focus();
 
@@ -380,19 +376,10 @@ export class AnalyticalElnRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
-                                let valToSave: any = newValStr;
-                                if (inputType === 'number') { const num = parseFloat(newValStr); valToSave = isNaN(num) ? undefined : num; } 
-                                else { valToSave = newValStr === '' ? undefined : newValStr; }
+                                let yamlObj = parseYaml(blockText) as AnalyticalData;
+                                const valToSave = typedValue(newValStr, inputType);
 
-                                if (type === 'root') {
-                                    if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
-                                } else {
-                                    if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
-                                    if (valToSave === undefined) delete yamlObj[type!][idx][key];
-                                    else yamlObj[type!][idx][key] = valToSave;
-                                }
+                                setField(yamlObj, type, idx, key, valToSave);
                                 
                                 yamlObj = AnalyticalCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
@@ -422,7 +409,7 @@ export class AnalyticalElnRenderer {
                         if (!sameBlock(view, ctx, info)) return;
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
-                            let yamlObj = parseYaml(blockText);
+                            let yamlObj = parseYaml(blockText) as AnalyticalData;
                             yamlObj.standards[idx].exclude = !currentState;
                             yamlObj = AnalyticalCalculator.calculate(yamlObj);
                             view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
@@ -433,8 +420,8 @@ export class AnalyticalElnRenderer {
 
             return wrapper;
 
-        } catch (err: any) {
-            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Analytical ELN Error:</b><br>${err.message}</div>`);
+        } catch (err) {
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Analytical ELN Error:</b><br>${errMsg(err)}</div>`);
             return wrapper;
         }
     }

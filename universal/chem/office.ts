@@ -5,6 +5,7 @@
 import type { ChemDoc } from "./model";
 import { parseCdx } from "./cdx";
 import { parseCdxml } from "./formats";
+import { unzlib } from "../spec/inflate";
 
 export const OFFICE_EXT = ["docx", "docm", "dotx", "pptx", "pptm", "ppsx", "potx", "xlsx", "xlsm", "doc", "ppt", "pps", "xls"];
 export interface OfficeDrawing { doc: ChemDoc; /** "Slide 3", "Sheet1"; "" when the file has no such places */ place: string }
@@ -26,8 +27,25 @@ function find(b: Uint8Array, what: Uint8Array, from = 0): number {
   return -1;
 }
 
+/** The same without the browser's help: only the packed part between header and checksum is read. */
+export function inflateHere(data: Uint8Array, format: "deflate" | "deflate-raw" | "gzip"): Uint8Array {
+  let start = 0;
+  if (format === "deflate") start = 2;
+  else if (format === "gzip") {
+    const flags = data[3];
+    start = 10;
+    if (flags & 4) start += 2 + u16(data, start);
+    for (const bit of [8, 16]) if (flags & bit) { while (start < data.length && data[start]) start++; start++; }
+    if (flags & 2) start += 2;
+  }
+  const r = unzlib(data, start - 2, MAX, false);
+  if (!r) throw new Error("the packed data is damaged");
+  return r.data;
+}
+
 async function inflate(data: Uint8Array, format: "deflate" | "deflate-raw" | "gzip"): Promise<Uint8Array> {
-  const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream(format)).getReader();
+  if (typeof DecompressionStream === "undefined") return inflateHere(data, format); // iOS before 16.4
+  const reader = (new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream(format)) as ReadableStream<Uint8Array>).getReader();
   const parts: Uint8Array[] = [];
   let n = 0;
   for (;;) {

@@ -2,6 +2,21 @@
 
 What changed in each version of ChemEdit. Downloads are on the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases). How to use it: [ChemEdit guide](https://ruzx.github.io/chemedit-guide/).
 
+## 1.10.0
+
+Brings the new functions of ChemEdit Universal 1.11 to 1.13.
+
+- **3D on the Canvas**: select a card with a structure and press the new 3D button (cube). See `docs/canvas-3d.md`.
+- **Your own calculators**: a `chem-calc` block with `type: custom`. *Save to my calculators* keeps it for other notes.
+- **Optimiser**: a `chem-calc` block with `type: optimize` suggests which experiments to run next. See `docs/optimise.md`.
+- **Notebook**: cost of an experiment from `price:` or `price_ml:`, and the CHEM21 rank of the solvent.
+- **Selected text to structure**: a new command.
+- **Fixed**: H-bond donors and acceptors are now shown in the properties. The search by SMARTS pattern now works. Editing a `.mol` file with 3D coordinates from the Canvas edits a copy, so the 3D coordinates stay.
+- **Fixed, API**: `convertFormat(..., 'svg')` returns SVG text, as its description says.
+- **Removed**: the script engine (it was off by default) and starting the separate program xtb. ChemEdit no longer runs text as code and no longer starts other programs. Your script files stay where they are. The built-in GFN2-xTB works as before.
+- **No warnings in Obsidian's code check**: about 3,900 findings are fixed. `tools/obsidian-check` repeats the check on your computer. One website warning stays: `main.js` is larger than 5 MB, because Ketcher is.
+- Pictures of the 3D view in the README.
+
 ## 1.9.0
 
 Brings the new functions of ChemEdit Universal 1.11.0.

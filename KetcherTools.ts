@@ -80,7 +80,7 @@ export function lineUpKet(ket: string, how: Arrange, picked: Pt[] | null): strin
 
 type Pool<T> = { get(id: number): T | undefined; forEach(f: (v: T, id: number) => void): void };
 interface KetcherStruct { atoms: Pool<{ pp: Pt }>; rxnArrows: Pool<{ pos: Pt[] }>; rxnPluses: Pool<{ pp: Pt }>; texts: Pool<{ position: Pt }> }
-interface KetcherLike { getKet(): Promise<string>; setMolecule(s: string): Promise<void>; editor: { struct(): KetcherStruct; selection(s?: Record<string, number[]> | null): Record<string, number[]> | null } }
+export interface KetcherLike { getKet(): Promise<string>; setMolecule(s: string): Promise<void>; editor: { struct(): KetcherStruct; selection(s?: Record<string, number[]> | null): Record<string, number[]> | null } }
 
 /** Line up the selection in an open Ketcher window, or everything when nothing is selected. */
 export async function lineUpInKetcher(k: KetcherLike, how: Arrange): Promise<void> {

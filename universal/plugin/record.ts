@@ -173,7 +173,8 @@ async function askStamp(url: string, hash: string): Promise<{ answer: Uint8Array
   return { answer, time: stampTime(answer, hash) };
 }
 
-const stampUrl = (plugin: ChemEditPlugin) => (plugin.settings.recordStamp === "own" ? plugin.settings.recordStampUrl : plugin.settings.recordStamp) ?? "";
+const text = (v: unknown) => typeof v === "string" ? v : "";
+const stampUrl = (plugin: ChemEditPlugin): string => text((plugin.settings.recordStamp === "own" ? plugin.settings.recordStampUrl : plugin.settings.recordStamp) ?? "");
 export const where = (plugin: ChemEditPlugin, file: TFile) => ownFolder(file)?.path ?? mediaFolderFor(file, plugin.settings.elnMediaFolder);
 
 /** Build, save, stamp and log. A record is never overwritten. */

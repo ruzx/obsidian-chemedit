@@ -8,6 +8,11 @@ import { changeBlock, changedNotice } from "./blockopts";
 import { HteView } from "./hteview";
 import { PlateView } from "./plateview";
 import { BLANK_HTE } from "../chem/hte";
+import { CustomCalcView } from "./customview";
+import { BLANK_CUSTOM, EXAMPLE_CUSTOM } from "../chem/customcalc";
+import { myCalcs, blockOfCustom, refreshMyCalcs } from "./mycalcs";
+import { BLANK_OPT } from "../chem/optimize";
+import { OptView } from "./optview";
 import { computeProperties } from "../chem/props";
 import { parseAny } from "../chem/index";
 import { setSvg } from "../render/dom";
@@ -85,6 +90,8 @@ export class CalcRenderer {
       drawHte();
       return;
     }
+    if (type === "optimize") { new OptView(d, save).render(box); return; }
+    if (type === "custom") { new CustomCalcView(d, save, this.plugin).render(box); return; }
     const def = CALC_BY_ID.get(type);
     if (!def) { this.renderPicker(box, d, save); return; }
     this.renderDef(box, def, d, save);
@@ -109,6 +116,8 @@ export class CalcRenderer {
         m.addSeparator();
         for (const c of CALCS.filter((x) => x.group === g)) m.addItem((i) => i.setTitle(`${g} · ${c.title}`).setIcon(c.icon).onClick(() => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, { type: c.id }, JSON.parse(JSON.stringify(c.example)) as CalcData); save(); }));
       }
+      m.addItem((i) => i.setTitle("Optimisation (suggest the next experiments)").setIcon("target").onClick(() => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(BLANK_OPT)) as CalcData); save(); }));
+      m.addItem((i) => i.setTitle("My own calculator").setIcon("calculator").onClick(() => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(BLANK_CUSTOM)) as CalcData, { edit: true }); save(); }));
       m.addItem((i) => i.setTitle("HTE plate screen").setIcon("grid-3x3").onClick(() => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(BLANK_HTE)) as CalcData); save(); }));
       m.showAtMouseEvent(e);
     };
@@ -218,6 +227,16 @@ export class CalcRenderer {
   private renderPicker(box: HTMLElement, d: CalcData, save: () => void) {
     box.createDiv({ cls: "ce-calc-sub", text: "Choose a calculator:" });
     const g = box.createDiv({ cls: "ce-calc-picker" });
+    {
+      const b = g.createEl("button", { cls: "ce-calc-pick" });
+      setIcon(b.createSpan(), "calculator");
+      b.createSpan({ text: "My own formulas" });
+      b.onclick = () => { Object.assign(d, JSON.parse(JSON.stringify(BLANK_CUSTOM)) as CalcData, { edit: true }); save(); };
+      const o = g.createEl("button", { cls: "ce-calc-pick" });
+      setIcon(o.createSpan(), "target");
+      o.createSpan({ text: "Suggest my next experiments" });
+      o.onclick = () => { for (const k of Object.keys(d)) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(BLANK_OPT)) as CalcData); save(); };
+    }
     for (const c of CALCS) {
       const b = g.createEl("button", { cls: "ce-calc-pick" });
       setIcon(b.createSpan(), c.icon);
@@ -230,15 +249,23 @@ export class CalcRenderer {
 /** "Insert calculator" picker. */
 export class CalcPicker extends FuzzySuggestModal<{ id: string; title: string; group: string; desc: string }> {
   constructor(app: App, private onPick: (block: string) => void) { super(app); this.setPlaceholder("Calculator: qNMR, faradaic efficiency, calibration, PCR, DP/Mn…"); }
-  getItems() { return [...CALCS.map((c) => ({ id: c.id, title: c.title, group: c.group, desc: c.desc })), { id: "hte", title: "HTE plate screen", group: "HTE", desc: "Rows x columns plate map: what varies, what is in every well, the yields and the dispense list." }]; }
+  getItems() { return [...myCalcs().map((m) => ({ id: "my:" + m.path, title: m.title, group: "Mine", desc: m.desc || "Your own calculator" })), ...CALCS.map((c) => ({ id: c.id, title: c.title, group: c.group, desc: c.desc })), { id: "custom", title: "My own formulas", group: "Mine", desc: "Write your own formulas: units convert and errors propagate." }, { id: "hte", title: "HTE plate screen", group: "HTE", desc: "Rows x columns plate map: what varies, what is in every well, the yields and the dispense list." }, { id: "optimize", title: "Optimisation: suggest the next experiments", group: "HTE", desc: "Your experiments in a table; it learns from them and suggests what to run next, with cost and waste as well as yield." }]; }
   getItemText(i: { title: string; group: string; desc: string }) { return `${i.group} · ${i.title} — ${i.desc}`; }
   onChooseItem(i: { id: string }) {
     this.onPick(calcBlock(i.id));
   }
 }
 
-export function insertCalc(app: App, editor: Editor) { new CalcPicker(app, (b) => editor.replaceSelection(b)).open(); }
-export function calcBlock(id: string) { if (id === "hte" || id === "matrix") return "```chem-calc\n" + stringifyYaml(BLANK_HTE) + "```\n"; const ex = CALC_BY_ID.get(id)!.example; return "```chem-calc\n" + stringifyYaml({ type: id, ...ex }) + "```\n"; }
+export function insertCalc(app: App, editor: Editor, plugin?: ChemEditPlugin) {
+  const open = () => new CalcPicker(app, (b) => editor.replaceSelection(b)).open();
+  if (plugin) void refreshMyCalcs(plugin).then(open, open); else open();
+}
+export function calcBlock(id: string) {
+  if (id.startsWith("my:")) { const m = myCalcs().find((x) => x.path === id.slice(3)); return m ? blockOfCustom(m.def) : blockOfCustom(BLANK_CUSTOM); }
+  if (id === "custom") return blockOfCustom({ ...BLANK_CUSTOM, edit: true });
+  if (id === "custom-example") return blockOfCustom(EXAMPLE_CUSTOM, true);
+  if (id === "optimize") return "```chem-calc\n" + stringifyYaml(BLANK_OPT) + "```\n";
+  if (id === "hte" || id === "matrix") return "```chem-calc\n" + stringifyYaml(BLANK_HTE) + "```\n"; const ex = CALC_BY_ID.get(id)!.example; return "```chem-calc\n" + stringifyYaml({ type: id, ...ex }) + "```\n"; }
 
 /** Table rows of a calculator (created on demand when `create`). */
 function rowsOf(d: CalcData, k: string, create = false): Row[] {

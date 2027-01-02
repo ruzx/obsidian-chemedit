@@ -1,6 +1,8 @@
 // Image annotator for lab photos and TLC plates: arrows, circles, boxes, free pen, text and numbered spots.
 // The original stays untouched; the result is saved as a new PNG. Plain DOM + canvas (no libraries).
 
+import { setStyles, htmlEl } from "../render/dom";
+
 type Tool = "arrow" | "circle" | "box" | "pen" | "text" | "number";
 interface Shape { tool: Tool; color: string; width: number; pts: { x: number; y: number }[]; text?: string }
 
@@ -29,15 +31,16 @@ export async function mountAnnotator(host: HTMLElement, image: Blob, ask: (label
 
   host.replaceChildren();
   host.classList.add("ce-ann");
-  const bar = createDiv(); bar.className = "ce-ann-bar";
-  const canvas = createEl("canvas"); canvas.width = W; canvas.height = H; canvas.className = "ce-ann-canvas";
-  const holder = createDiv(); holder.className = "ce-ann-holder"; holder.append(canvas);
+  const doc = activeDocument;
+  const bar = htmlEl(doc, "div", "ce-ann-bar");
+  const canvas = htmlEl(doc, "canvas", "ce-ann-canvas"); canvas.width = W; canvas.height = H;
+  const holder = htmlEl(doc, "div", "ce-ann-holder"); holder.append(canvas);
   host.append(bar, holder);
   const ctx = canvas.getContext("2d")!;
 
   const toolBtns = new Map<Tool, HTMLButtonElement>();
   for (const t of TOOLS) {
-    const b = createEl("button"); b.textContent = t.label; b.title = t.title; b.className = "ce-ann-b";
+    const b = htmlEl(doc, "button", "ce-ann-b"); b.textContent = t.label; b.title = t.title;
     b.onclick = () => { tool = t.id; toolBtns.forEach((x, k) => x.classList.toggle("on", k === tool)); };
     toolBtns.set(t.id, b); bar.append(b);
   }
@@ -45,20 +48,20 @@ export async function mountAnnotator(host: HTMLElement, image: Blob, ask: (label
   bar.append(sep());
   const colBtns: HTMLButtonElement[] = [];
   for (const c of COLORS) {
-    const b = createEl("button"); b.className = "ce-ann-c"; b.style.background = c; b.title = c;
+    const b = htmlEl(doc, "button", "ce-ann-c"); setStyles(b, { background: c }); b.title = c;
     b.onclick = () => { color = c; colBtns.forEach((x) => x.classList.toggle("on", x === b)); };
     colBtns.push(b); bar.append(b);
   }
   colBtns[0].classList.add("on");
   bar.append(sep());
-  const wsel = createEl("select"); wsel.className = "ce-ann-w"; wsel.title = "Line width";
+  const wsel = htmlEl(doc, "select", "ce-ann-w"); wsel.title = "Line width";
   for (const [l, v] of [["thin", width * 0.6], ["medium", width], ["thick", width * 1.8]] as const) wsel.add(new Option(l, String(Math.round(v))));
   wsel.value = String(width); wsel.onchange = () => { width = +wsel.value; };
   bar.append(wsel, sep());
-  const undo = createEl("button"); undo.className = "ce-ann-b"; undo.textContent = "↶ Undo"; undo.onclick = () => { shapes.pop(); paint(); };
+  const undo = htmlEl(doc, "button", "ce-ann-b"); undo.textContent = "↶ Undo"; undo.onclick = () => { shapes.pop(); paint(); };
   bar.append(undo);
 
-  function sep() { const s = createSpan(); s.className = "ce-ann-sep"; return s; }
+  function sep() { return htmlEl(doc, "span", "ce-ann-sep"); }
   const pos = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H }; };
   const nextNumber = () => shapes.filter((s) => s.tool === "number").length + 1;
 
@@ -102,7 +105,8 @@ export async function mountAnnotator(host: HTMLElement, image: Blob, ask: (label
   }
   paint();
 
-  canvas.addEventListener("pointerdown", (e) => { void (async () => {
+  canvas.addEventListener("pointerdown", (e) => { void onDown(e); });
+  async function onDown(e: PointerEvent) {
     const p = pos(e);
     if (tool === "number") { shapes.push({ tool, color, width, pts: [p], text: String(nextNumber()) }); paint(); return; }
     if (tool === "text") {
@@ -112,7 +116,7 @@ export async function mountAnnotator(host: HTMLElement, image: Blob, ask: (label
     }
     cur = { tool, color, width, pts: [p, p] };
     canvas.setPointerCapture(e.pointerId);
-  })(); });
+  }
   canvas.addEventListener("pointermove", (e) => {
     if (!cur) return;
     const p = pos(e);
@@ -126,13 +130,12 @@ export async function mountAnnotator(host: HTMLElement, image: Blob, ask: (label
     cur = null; paint();
   });
   const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); shapes.pop(); paint(); } };
-  document.addEventListener("keydown", onKey);
+  doc.addEventListener("keydown", onKey);
 
   return {
     changed: () => shapes.length > 0,
     toBlob: () => new Promise((ok, err) => { cur = null; paint(); canvas.toBlob((b) => (b ? ok(b) : err(new Error("Could not encode the image"))), "image/png"); }),
-    destroy: () => { document.removeEventListener("keydown", onKey); URL.revokeObjectURL(url); },
+    destroy: () => { doc.removeEventListener("keydown", onKey); URL.revokeObjectURL(url); },
   };
 }
 
-// Styles for the annotate dialog are in plugin-styles.css.

@@ -8,7 +8,7 @@ import { currentLanguage } from "./universal/i18n/i18n";
 
 type Props = {
 	data: string;
-	onInit: (ketcher: Ketcher, subscriber: any) => void;
+	onInit: (ketcher: Ketcher, subscriber: unknown) => void;
 	onChange: () => void;
 };
 
@@ -30,7 +30,7 @@ const KetcherReact = ({ data, onInit, onChange }: Props) => {
 				onInit={(ketcher: Ketcher) => {
                     // Try/Catch prevents malformed data from breaking the editor
                     try { void ketcher.setMolecule(data); } catch { /* not needed here */ }
-					const subscriber = ketcher.editor.subscribe("change", operations => { onChange() })
+					const subscriber: unknown = ketcher.editor.subscribe("change", operations => { onChange() })
 					onInit(ketcher, subscriber);
 				}}
 			/>

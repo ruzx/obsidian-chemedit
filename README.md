@@ -56,9 +56,21 @@ Double-click a structure in a note to edit it. The [guide](https://ruzx.github.i
 - Styles: ACS, RSC, Wiley, Thieme (Synthesis, Synlett), Adv. Synth. Catal., Helvetica and *Totally Synthetic*.
 - Structures inside a sentence: `$smiles=CCO`, or the command *Draw new inline molecule*.
 - Files in a note, also with a size: `![[file.cdxml|400x300]]`.
-- A chemistry toolbar in Canvas and Excalidraw, and a 3D viewer.
+- A chemistry toolbar in Canvas and Excalidraw, and 3D cards on the Canvas ([short guide](docs/canvas-3d.md)).
 - 3D in notes: `![[file.xyz]]`, or any structure file as `![[file.mol|3d]]`. Shapes are optimized with MMFF94 or with the built-in GFN2-xTB (in vacuum), without other programs and without internet.
 - Edits `.mol`, `.rxn`, `.cdxml`, `.ket` and `.sdf`. Reads ChemDraw `.cdx`, DataWarrior `.dwar` and ChemDraw drawings inside Word, PowerPoint and Excel files. Sequences (FASTA, HELM and others) open in Ketcher's macromolecule mode.
+
+### 3D
+
+![Penicillin G as a drawing and as a 3D model](docs/screenshots/3d-flat-and-3d.png)
+
+- Turn any structure in a note, or show it on the [Canvas](docs/canvas-3d.md) beside the drawing.
+- Ball and stick, sticks, wire or space filling, in light and dark mode.
+- The shape is calculated on your device with MMFF94, without internet and without another program.
+
+![Caffeine, penicillin G and cholesterol in three 3D styles](docs/screenshots/3d-looks.png)
+
+![Artemisinin, cubane and caffeine in dark mode](docs/screenshots/3d-dark.png)
 
 ### Lab notebook
 
@@ -74,6 +86,7 @@ Double-click a structure in a note to edit it. The [guide](https://ruzx.github.i
 
 - Inventory from one `.csv`, `.xlsx` or `.dwar` file, searched by substructure, text, CAS number, formula or mass.
 - Status board, synthesis plans and maps, calculators, units with uncertainty and offline NMR prediction.
+- Your own calculators, and an optimiser that suggests the next experiments ([guide](docs/optimise.md)).
 
 ![Lab overview](docs/screenshots/lab-overview.png)
 
@@ -108,7 +121,6 @@ ChemEdit collects no data and has no telemetry. Drawing, calculations, the lab n
 - **Files**: ChemEdit lists the files in your vault to find structures, experiments and inventory. Notes change only through your own actions.
 - **Clipboard**: read when you paste, written when you press a copy button.
 - **Photos**: the experiment code is read on your device; no picture is sent anywhere.
-- **Scripts**: the script engine is off. When you turn it on, it runs the JavaScript files in your own scripts folder.
 
 ## Known limitations
 

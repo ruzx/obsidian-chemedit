@@ -5,7 +5,7 @@ import { JOURNAL_STYLES, JournalId } from './universal/chem/journals';
 import { createRoot as reactCreateRoot } from 'react-dom/client';
 
 // React 18 root factory (kept as an exported variable for backwards compatibility)
-export const createRoot: any = reactCreateRoot || null;
+export const createRoot = reactCreateRoot;
 
 /** Coordinate files: shown in 3D, in notes and in a tab of their own. */
 export const EXTS_3D = ['xyz', 'pdb', 'ent', 'cif', 'mmcif', 'mol2'];
@@ -19,7 +19,7 @@ export async function createFile(app: App, path: string, text: string): Promise<
 
 /** Colours of drawings for the Obsidian theme of now. A dark-on-dark or white-on-white choice becomes its readable partner. */
 export function readableTheme(s: { lightTheme: string; darkTheme: string }): string {
-    const dark = document.body.hasClass('theme-dark');
+    const dark = activeDocument.body.hasClass('theme-dark');
     const swap: Record<string, string> = dark ? { light: 'dark', oldschool: 'dark', solarized: 'solarized-dark' } : { dark: 'light', 'solarized-dark': 'solarized' };
     const t = dark ? s.darkTheme : s.lightTheme;
     return swap[t] ?? t;
@@ -115,7 +115,7 @@ function stripActiveContent(root: Element) {
 }
 
 /** Parse an SVG string (e.g. from Ketcher) into a detached element owned by `doc`. */
-export function parseSvg(svg: string, doc: Document = document): SVGSVGElement | null {
+export function parseSvg(svg: string, doc: Document = activeDocument): SVGSVGElement | null {
     if (!svg) return null;
     let text = svg.trim().replace(/^<\?xml[^>]*>\s*/i, '').replace(/^<!DOCTYPE[^>]*>\s*/i, '');
     if (!/^<svg\b[^>]*\sxmlns=/i.test(text)) text = text.replace(/^<svg\b/i, `<svg xmlns="${SVG_NS}"`);
@@ -172,7 +172,7 @@ export function createErrorCard(msg: string): HTMLElement {
 }
 
 /** Drawing options of Ketcher for a style of chem/journals.ts, at the scale used for ACS so far (ACS itself is unchanged). */
-export function getKetcherStyleSettings(styleName: string): any {
+export function getKetcherStyleSettings(styleName: string): Record<string, string | number> {
     if (styleName === 'acs1996') return { bondThickness: 1.2, bondLength: 20, stereoBondWidth: 3.0, fontsz: 10, fontszsub: 7, hashSpacing: 1.5 };
     const st = JOURNAL_STYLES[styleName as JournalId]?.style;
     if (!st) return {};
@@ -281,10 +281,42 @@ export function makeSvgThemeAware(svg: SVGSVGElement): void {
 }
 
 /** SMILES from a PubChem property record. PubChem renamed IsomericSMILES to SMILES in 2025, so take whichever name is there. */
+/** Properties of a note as text; empty, 0 and missing ones are left out. */
+export function textProps(fm: Record<string, unknown> | undefined): Record<string, string | undefined> {
+    const out: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(fm ?? {})) {
+        if (!v) continue;
+        if (typeof v === 'string') out[k] = v;
+        else if (typeof v === 'number' || typeof v === 'boolean') out[k] = String(v);
+        else if (Array.isArray(v)) out[k] = v.join(', ');
+    }
+    return out;
+}
+
+/** True when a note has this tag in its properties. */
+export function hasTagProp(fm: Record<string, unknown> | undefined, tag: string): boolean {
+    const tags: unknown = fm?.tags;
+    return Array.isArray(tags) ? tags.includes(tag) : tags === tag;
+}
+
+/** The first row of a property answer of PubChem. */
+export const pubchemRow = (json: unknown): Record<string, unknown> | undefined =>
+    (json as { PropertyTable?: { Properties?: Array<Record<string, unknown>> } } | null)?.PropertyTable?.Properties?.[0];
+
 export function pubchemSmiles(props: Record<string, unknown> | undefined): string {
     for (const key of ['SMILES', 'IsomericSMILES', 'ConnectivitySMILES', 'CanonicalSMILES']) {
         const v = props?.[key];
         if (typeof v === 'string' && v) return v;
     }
     return '';
+}
+
+/** The SVG text of a picture made by Ketcher: a Blob, a data address or plain text, depending on its version. */
+export async function svgTextOf(img: unknown): Promise<string> {
+    if (typeof img === 'string') {
+        if (img.startsWith('data:image/svg+xml;base64,')) return atob(img.split(',')[1]);
+        if (img.startsWith('data:image/svg+xml;utf8,')) return decodeURIComponent(img.split(',')[1]);
+        return img;
+    }
+    return img instanceof Blob ? img.text() : '';
 }

@@ -513,7 +513,7 @@ export class Painter3D {
   private static step(r: number) { return Math.ceil(Math.log(Math.max(r, 1)) / Math.log(1.2)); }
 
   private blank(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-    const c = this.canvas.ownerDocument.createElement("canvas");
+    const c = createEl("canvas");
     c.width = w; c.height = h;
     return [c, c.getContext("2d")!];
   }

@@ -105,7 +105,7 @@ export class SynthesisPlanBlock extends MarkdownRenderChild {
     if (st.lastH && !this.fs) this.containerEl.setCssStyles({ minHeight: st.lastH + "px" });
     // full screen: Ctrl/Cmd+V anywhere on the page pastes onto the map while editing
     if (this.fs) this.registerDomEvent(this.containerEl.ownerDocument, "paste", (e: ClipboardEvent) => {
-      const t = e.target instanceof HTMLElement ? e.target : null;
+      const at = e.target as HTMLElement | null, t = at && "isContentEditable" in at ? at : null; // works in every window
       if (!this.state().edit || t?.closest("input, textarea, [contenteditable='true'], .ce-sp-vp")) return;
       e.preventDefault();
       void this.pasteInto(e);
@@ -260,7 +260,7 @@ export class SynthesisPlanBlock extends MarkdownRenderChild {
     const colX: number[] = [], rowY: number[] = [], lh: number[] = [];
     let colw = D.nw;
     if (!TB) {
-      const gap = new Array(lay.layers + 1).fill(D.gapx);
+      const gap: number[] = new Array<number>(lay.layers + 1).fill(D.gapx);
       for (const e of dg.edges) {
         if (e.back) continue;
         const la = lay.pos.get(e.from)!.layer, lb = lay.pos.get(e.to)!.layer;
@@ -268,7 +268,7 @@ export class SynthesisPlanBlock extends MarkdownRenderChild {
         const need = Math.max(e.label ? Math.min(260, plainOf(this.rr(e.label)).length * 6.2 + 34) : 0, e.reagents?.length ? e.reagents.length * 68 + 26 : 0, e.yield ? e.yield.length * 6 + 44 : 0);
         gap[la] = Math.max(gap[la], need);
       }
-      const colW = new Array(lay.layers + 1).fill(D.nw);
+      const colW: number[] = new Array<number>(lay.layers + 1).fill(D.nw);
       for (const [id, p] of lay.pos) colW[p.layer] = Math.max(colW[p.layer], wOf(dg.nodes.get(id)!));
       colX[0] = 20;
       for (let l = 1; l <= lay.layers; l++) colX[l] = colX[l - 1] + colW[l - 1] + gap[l - 1];
@@ -1798,7 +1798,8 @@ export class SynthesisPlanBlock extends MarkdownRenderChild {
     this.reactionItems(m, n);
     const st = this.state();
     m.addItem((i) => i.setTitle(st.focus === n.id ? "Leave focus mode" : "Focus on this route").setIcon("crosshair").onClick(() => { st.focus = st.focus === n.id ? null : n.id; st.edit = false; void this.render(); }));
-    if (n.attrs.note) m.addItem((i) => i.setTitle("Note: " + (n.attrs.note.length > 40 ? n.attrs.note.slice(0, 39) + "…" : n.attrs.note)).setIcon("message-square-text").onClick(() => this.copyText(n.attrs.note, "Note")));
+    const note = n.attrs.note;
+    if (note) m.addItem((i) => i.setTitle("Note: " + (note.length > 40 ? note.slice(0, 39) + "…" : note)).setIcon("message-square-text").onClick(() => this.copyText(note, "Note")));
     m.addSeparator();
     if (n.kind === "text") m.addItem((i) => i.setTitle(`Create note “${n.text}”`).setIcon("file-plus").onClick(() => { void this.plugin.app.workspace.openLinkText((this.folder ? this.folder + "/" : "") + n.text, this.ctx.sourcePath, true); }));
     if (!this.state().edit) m.addItem((i) => i.setTitle("Edit map…").setIcon("pencil").onClick(() => { const st = this.state(); st.edit = true; st.sel = "n" + n.id; void this.render(); }));
@@ -1896,11 +1897,10 @@ export class PlanView extends ItemView {
   }
   async onOpen() {
     this.contentEl.addClass("ce-sp-tab");
-    this.contentEl.setCssStyles({ padding: "0", overflow: "hidden", display: "flex", flexDirection: "column" });
     this.registerEvent(this.app.vault.on("modify", (f) => {
-      if (f.path !== this.file || !this.child) return;
+      if (f.path !== this.file || !this.child || !(f instanceof TFile)) return;
       // re-read only when the note was changed elsewhere (our own saves are already shown)
-      void this.app.vault.cachedRead(f as TFile).then((t) => { const b = planBlocks(t)[this.index]; if (b && b.body !== this.child?.source()) void this.load_(); });
+      void this.app.vault.cachedRead(f).then((t) => { const b = planBlocks(t)[this.index]; if (b && b.body !== this.child?.source()) void this.load_(); });
     }));
   }
   async onClose() { this.dispose(); }
@@ -1929,7 +1929,6 @@ export class PlanView extends ItemView {
     this.title = (/^\s*title\s*:\s*(.+)$/m.exec(b.body)?.[1] ?? "Synthesis plan").replace(/<[^>]+>/g, "").trim() + " · " + f.basename;
     if (this.child) { this.child.unload(); this.child = null; }
     const host = this.contentEl.createDiv({ cls: "ce-sp-fs-host" });
-    host.setCssStyles({ flex: "1 1 auto", minHeight: "0", display: "flex", flexDirection: "column", height: "100%" });
     const ctx: MarkdownPostProcessorContext = { docId: "", sourcePath: f.path, frontmatter: undefined, addChild: () => { /* not used */ }, getSectionInfo: () => null };
     const leaf = this.leaf;
     this.child = new SynthesisPlanBlock(this.plugin, host, b.body, ctx, { key: this.key(), lineStart: b.lineStart, index: this.index, edit: this.edit, close: () => leaf.detach() });

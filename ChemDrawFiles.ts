@@ -4,7 +4,7 @@ import { FileView, MarkdownView, Modal, Notice, Setting, TFile, WorkspaceLeaf, n
 import type { Editor } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { parseCdx } from './universal/chem/cdx';
-import { writeCdxml, parseAny } from './universal/chem/index';
+import { writeCdxml, parseAny, serialize } from './universal/chem/index';
 import type { ChemDoc } from './universal/chem/model';
 import { drawingsInOffice, OFFICE_EXT, type OfficeDrawing } from './universal/chem/office';
 import { createErrorCard, namespaceSvgIds, setSvg } from './utils';
@@ -55,6 +55,16 @@ export async function editCdxCopy(plugin: ChemEditPlugin, file: TFile): Promise<
     const copy = await plugin.app.vault.create(freePath(plugin, file.parent?.path ?? '', file.basename, 'cdxml'), text);
     new Notice(`Saved an editable copy as ${copy.name}. ${file.name} is unchanged.`);
     await plugin.app.workspace.getLeaf('tab').openFile(copy);
+}
+
+/** A flat copy to edit, for files that a flat drawing must not replace (3D coordinates). */
+export async function editStructureCopy(plugin: ChemEditPlugin, file: TFile): Promise<void> {
+    try {
+        const text = serialize(parseAny(await readStructureFile(plugin, file), file.extension.toLowerCase() as never), 'cdxml');
+        const copy = await plugin.app.vault.create(freePath(plugin, file.parent?.path ?? '', file.basename, 'cdxml'), text);
+        new Notice(`Saved an editable copy as ${copy.name}. ${file.name} is unchanged.`);
+        await plugin.app.workspace.getLeaf('tab').openFile(copy);
+    } catch { new Notice(`Could not read ${file.name}`); }
 }
 
 export class CdxFileView extends FileView {

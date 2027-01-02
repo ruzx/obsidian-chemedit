@@ -15,7 +15,6 @@ import { build3D, Model3D, modelToXyz, modelToMolfile } from "../chem/geom3d";
 import { FileModels } from "../chem/coords3d";
 import { coordinates, align, forceFieldOf, keepsStereo, modelAt, optimize, sameShape, searchConformers, SearchResult, shape3D } from "../chem/conformers";
 import { changedBonds, HARTREE, inSolvent, XTB_SOLVENTS, XtbJob, xtbProblem, XtbResult } from "../chem/xtb";
-import type { XtbLink } from "./xtbrun";
 import { renderModel3D, Painter3D, Palette3D, Style3D, View3DOptions } from "../render/model3d";
 import { setSvg } from "../render/dom";
 import { errMsg } from "../chem/util";
@@ -58,6 +57,8 @@ export interface View3DSetup {
   /** more buttons at the right end of the bar */
   buttons?: Array<{ icon: string; title: string; onClick: () => void }>;
   onMenu?: (m: Menu) => void;
+  /** called once, when the picture first comes near the screen: where is it? Returns what to do when it goes away. */
+  settle?: (view: Model3DView) => (() => void) | null;
   /** entries that save the shape as a file */
   save?: (m: Model3D, as: "xyz" | "mol" | "cdxml") => void;
   /** the SMILES of a shape that came from a file */
@@ -66,8 +67,17 @@ export interface View3DSetup {
   saveAll?: (list: Model3D[], about: string[]) => void;
   /** show the quick estimate for a drawing, without the force field */
   estimate?: boolean;
-  /** GFN2-xTB: ChemEdit's own, or the xtb program for solvents; asked each time the menu opens */
+  /** GFN2-xTB, asked each time the menu opens */
   xtb?: () => XtbLink | null;
+}
+
+/** What the 3D view needs to offer GFN2-xTB. */
+export interface XtbLink {
+  sideBySide: number;
+  /** ChemEdit's own GFN2-xTB, in vacuum */
+  run(m: Model3D, job: XtbJob, signal: AbortSignal, tell?: (text: string) => void): Promise<XtbResult | string>;
+  /** save the shape for the free program xtb, which knows solvents, and give the reader the command to run */
+  handOver(m: Model3D, solvent: string): void;
 }
 
 /** The shapes a search found, in place of the one that was shown. */
@@ -88,6 +98,8 @@ function shapeOf(doc: ChemDoc, key: string | undefined, estimate: boolean): Mode
 
 /** A large structure is clearer, and quicker to turn, without balls. */
 const LARGE = 600;
+/** The longest side of a picture on a zoomed Canvas, in real pixels. */
+const MAX_SIDE = 2400;
 const SPIN_MS = 33; // about 30 pictures a second
 
 let seq = 0;
@@ -99,10 +111,19 @@ export class Model3DView {
   model: Model3D | null = null;
   /** called once the first shape is there */
   onReady: ((m: Model3D) => void) | null = null;
-  private box: HTMLElement;
+  readonly box: HTMLElement;
+  bar: HTMLElement | null = null;
+  /** on an Obsidian Canvas: the wheel belongs to the Canvas */
+  onCanvas = false;
+  /** entries of the card that holds the picture */
+  cardMenu: ((m: Menu) => void) | null = null;
+  private settled = false;
+  private unsettle: (() => void) | null = null;
+  /** how large the Canvas shows one px */
+  private scale = 1;
   private cv: HTMLCanvasElement;
   private painter: Painter3D | null = null;
-  private note: HTMLElement;
+  readonly note: HTMLElement;
   private styleBox: HTMLSelectElement | null = null;
   private page = 0;
   private found: Found | null = null;
@@ -127,9 +148,9 @@ export class Model3DView {
   private dark = false;
   private width = 0;
   private id = `m3-${++seq}`;
-  private win: Window;
+  private win: typeof window;
 
-  constructor(private host: HTMLElement, private source: Source3D, private opts: View3DSetup = {}) {
+  constructor(readonly host: HTMLElement, private source: Source3D, private opts: View3DSetup = {}) {
     this.state = { ...DEFAULT_3D_STATE, ...opts.state };
     this.win = host.ownerDocument.defaultView ?? window;
     this.host.addClass("ce-3d");
@@ -147,7 +168,7 @@ export class Model3DView {
   // ---------------------------------------------------------------- when to work
 
   private watch() {
-    const w = this.win as Window & typeof globalThis;
+    const w = this.win;
     if (w.ResizeObserver) {
       this.ro = new w.ResizeObserver((list) => {
         const width = Math.round(list[list.length - 1].contentRect.width);
@@ -176,6 +197,7 @@ export class Model3DView {
   private show(on: boolean) {
     if (this.gone || on === this.seen) return;
     this.seen = on;
+    if (on && !this.settled) { this.settled = true; this.unsettle = this.opts.settle?.(this) ?? null; }
     if (on) { this.look(); if (this.model) this.draw(); else this.later(() => this.load(), 0); }
     else this.painter?.release();
   }
@@ -290,7 +312,7 @@ export class Model3DView {
     if (why) { new Notice(why, 8000); return; }
     if (all && (this.found?.models.length ?? 0) < 2 && typeof forceFieldOf(now) !== "string") { await this.search(SEARCH_SECONDS); if (this.gone || this.halt) return; }
     const from = all && this.found ? this.found.models : [this.model ?? now], onto = coordinates(from[0]);
-    const where = inSolvent(link.solvent), what = job === "free" ? "free energy" : "energy";
+    const where = inSolvent("none"), what = job === "free" ? "free energy" : "energy";
     const stopper = new AbortController();
     this.searching = true; this.stopXtb = () => stopper.abort();
     this.note.empty();
@@ -337,15 +359,15 @@ export class Model3DView {
   private xtbMenu(m: Menu) {
     const link = this.opts.xtb?.();
     if (!link || !this.model || this.searching) return;
-    const where = inSolvent(link.solvent), free = typeof forceFieldOf(this.model) !== "string" || (this.found?.models.length ?? 0) > 1;
+    const model = this.model, where = inSolvent("none"), free = typeof forceFieldOf(this.model) !== "string" || (this.found?.models.length ?? 0) > 1;
     m.addItem((i) => i.setTitle(`GFN2-xTB: optimize ${where}`).setIcon("atom").onClick(() => { void this.xtb(link, "opt", false); }));
     if (free) {
       m.addItem((i) => i.setTitle(`GFN2-xTB: rank all shapes ${where}`).setIcon("list-ordered").onClick(() => { void this.xtb(link, "opt", true); }));
       m.addItem((i) => i.setTitle("GFN2-xTB: rank by free energy (slower)").setIcon("list-ordered").onClick(() => { void this.xtb(link, "free", true); }));
     } else m.addItem((i) => i.setTitle("GFN2-xTB: free energy (slower)").setIcon("list-ordered").onClick(() => { void this.xtb(link, "free", false); }));
-    if (link.solvents) m.addItem((i) => i.setTitle("GFN2-xTB: change the solvent").setIcon("droplet").onClick((e) => {
+    m.addItem((i) => i.setTitle("GFN2-xTB in a solvent: file for the program xtb").setIcon("droplet").onClick((e) => {
       const list = new Menu();
-      for (const [id, name] of Object.entries(XTB_SOLVENTS)) list.addItem((k) => k.setTitle(name).setChecked(id === link.solvent).onClick(() => link.setSolvent(id)));
+      for (const [id, name] of Object.entries(XTB_SOLVENTS)) if (id !== "none") list.addItem((k) => k.setTitle(name).onClick(() => link.handOver(model, id)));
       const r = this.box.getBoundingClientRect();
       list.showAtPosition(e && "clientX" in e && e.clientX ? { x: e.clientX, y: e.clientY } : { x: r.left + 20, y: r.top + 20 });
     }));
@@ -361,24 +383,18 @@ export class Model3DView {
     const el = this.box;
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
-      this.drag = { x: e.clientX, y: e.clientY };
-      this.stopSpin();
+      this.startTurn(e.clientX, e.clientY);
       el.focus({ preventScroll: true });
       el.setPointerCapture(e.pointerId);
     });
-    el.addEventListener("pointermove", (e) => {
-      if (!this.drag) return;
-      this.state.rotY += (e.clientX - this.drag.x) * 0.55;
-      this.state.rotX += (e.clientY - this.drag.y) * 0.55;
-      this.drag = { x: e.clientX, y: e.clientY };
-      this.draw();
-    });
-    const end = () => { this.drag = null; if (this.heavy) this.draw(); };
+    el.addEventListener("pointermove", (e) => this.moveTurn(e.clientX, e.clientY));
+    const end = () => this.endTurn();
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
     // Live Preview would put the cursor into the text behind the picture
     el.addEventListener("mousedown", (e) => e.stopPropagation());
     el.addEventListener("wheel", (e) => {
+      if (this.onCanvas) return;
       if (!this.opts.alone && !e.ctrlKey && !e.metaKey && el.ownerDocument.activeElement !== el) return; // the note scrolls
       e.preventDefault();
       this.zoomBy(Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 20 : e.deltaY)) * 0.002));
@@ -396,7 +412,33 @@ export class Model3DView {
     });
   }
 
-  private zoomBy(f: number) { this.state.zoom = Math.max(0.35, Math.min(12, this.state.zoom * f)); this.draw(); }
+  startTurn(x: number, y: number) { this.drag = { x, y }; this.stopSpin(); }
+  moveTurn(x: number, y: number) {
+    if (!this.drag) return;
+    this.state.rotY += (x - this.drag.x) * 0.55;
+    this.state.rotX += (y - this.drag.y) * 0.55;
+    this.drag = { x, y };
+    this.draw();
+  }
+  endTurn() { this.drag = null; if (this.heavy) this.draw(); }
+
+  /** Another height than the one it was made with: the card of a Canvas was resized. */
+  setHeight(height: number) {
+    if (height === this.opts.height) return;
+    this.opts = { ...this.opts, height };
+    this.box.setCssStyles({ height: `${height}px` });
+    this.draw();
+  }
+
+  /** The Canvas was zoomed: as many real pixels as the screen shows, and not more. */
+  setScale(scale: number) {
+    const s = Math.max(0.25, Math.min(6, scale));
+    if (Math.abs(s / this.scale - 1) < 0.12) return;
+    this.scale = s;
+    this.draw();
+  }
+
+  zoomBy(f: number) { this.state.zoom = Math.max(0.35, Math.min(12, this.state.zoom * f)); this.draw(); }
 
   private reset() { this.state.rotX = DEFAULT_3D_STATE.rotX; this.state.rotY = DEFAULT_3D_STATE.rotY; this.state.zoom = 1; this.draw(); }
 
@@ -406,17 +448,12 @@ export class Model3DView {
   // ---------------------------------------------------------------- the bar
 
   private buildToolbar() {
-    const bar = this.host.createDiv({ cls: "ce-3d-bar" });
+    const bar = this.bar = this.host.createDiv({ cls: "ce-3d-bar" });
     const sel = this.styleBox = bar.createEl("select", { cls: "dropdown ce-3d-style" });
     for (const [v, name] of STYLES) sel.createEl("option", { value: v, text: name });
     sel.value = this.state.style;
     sel.onchange = () => { this.state.style = sel.value as Style3D; this.draw(); };
-    const button = (icon: string, title: string, fn: (e: MouseEvent) => void, into: HTMLElement = bar) => {
-      const b = into.createEl("button", { cls: "clickable-icon", attr: { "aria-label": title } });
-      setIcon(b, icon);
-      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(e); };
-      return b;
-    };
+    const button = (icon: string, title: string, fn: (e: MouseEvent) => void, into: HTMLElement = bar) => this.button(into, icon, title, fn);
     const toggle = (icon: string, title: string, get: () => boolean, set: (v: boolean) => void) => {
       const b = button(icon, title, () => { set(!get()); paint(); this.draw(); });
       const paint = () => b.toggleClass("is-active", get());
@@ -438,8 +475,23 @@ export class Model3DView {
       const m = new Menu();
       this.fillMenu(m);
       this.opts.onMenu?.(m);
+      this.cardMenu?.(m);
       m.showAtMouseEvent(e);
     });
+  }
+
+  private button(into: HTMLElement, icon: string, title: string, fn: (e: MouseEvent) => void) {
+    const b = into.createEl("button", { cls: "clickable-icon", attr: { "aria-label": title } });
+    setIcon(b, icon);
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(e); };
+    return b;
+  }
+  /** One more button in the bar, before the "…" menu. */
+  addButton(icon: string, title: string, fn: () => void) {
+    if (!this.bar) return;
+    const last = this.bar.lastElementChild;
+    const b = this.button(this.bar, icon, title, fn);
+    if (last) this.bar.insertBefore(b, last);
   }
 
   /** Copy and save entries — the same list in the note and in the window. */
@@ -513,7 +565,7 @@ export class Model3DView {
     }
     const width = this.opts.width ?? (this.width || Math.round(this.box.clientWidth));
     if (width > 0) {
-      const o = this.options(width, this.opts.height ?? 300), ratio = Math.min(2, this.win.devicePixelRatio || 1);
+      const o = this.options(width, this.opts.height ?? 300), ratio = Math.min(Math.min(2, this.win.devicePixelRatio || 1) * this.scale, Math.max(1, MAX_SIDE / Math.max(width, this.opts.height ?? 300)));
       if (this.settle !== null) { this.win.clearTimeout(this.settle); this.timers.delete(this.settle); this.settle = null; }
       const moving = (this.drag !== null && !this.full) || this.state.spin;
       this.full = false;
@@ -539,6 +591,7 @@ export class Model3DView {
 
   destroy() {
     this.gone = true; this.halt = true; this.stopXtb?.();
+    this.unsettle?.(); this.unsettle = null;
     if (this.frame !== null) this.win.cancelAnimationFrame(this.frame);
     for (const t of this.timers) this.win.clearTimeout(t);
     this.timers.clear();

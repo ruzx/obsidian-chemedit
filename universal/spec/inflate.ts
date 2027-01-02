@@ -31,8 +31,8 @@ function fixedTables(): [Huff, Huff] {
     return fixed;
 }
 
-/** Inflate the zlib block that starts at `at`. Returns null when it is not a complete, valid block. */
-export function unzlib(src: Uint8Array, at: number, maxOut = 64 << 20): { data: Uint8Array; end: number } | null {
+/** Inflate the zlib block that starts at `at` (`checked` false: packed data without header and checksum starts at `at` + 2). Returns null when it is not a complete, valid block. */
+export function unzlib(src: Uint8Array, at: number, maxOut = 64 << 20, checked = true): { data: Uint8Array; end: number } | null {
     let pos = at + 2, bitBuf = 0, bitCnt = 0;
     let out = new Uint8Array(4096), n = 0;
     const need = (k: number) => {
@@ -92,6 +92,7 @@ export function unzlib(src: Uint8Array, at: number, maxOut = 64 << 20): { data: 
         } while (!final);
     } catch { return null; }
     pos -= bitCnt >> 3;
+    if (!checked) return { data: out.slice(0, n), end: pos };
     // Adler-32 rules out chance matches
     let a = 1, b = 0; for (let i = 0; i < n;) { const e = Math.min(n, i + 3800); for (; i < e; i++) { a += out[i]; b += a; } a %= 65521; b %= 65521; }
     if (pos + 4 > src.length) return null;

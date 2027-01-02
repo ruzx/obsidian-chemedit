@@ -189,15 +189,15 @@ export class NmrBlock extends MarkdownRenderChild {
     let x0: number | null = null;
     const box = sp.createDiv({ cls: "ce-nmr-brush" });
     const rel = (e: PointerEvent) => { const r = svg.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
-    svg.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; x0 = rel(e); box.setCssStyles({ display: "none" }); });
+    svg.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; x0 = rel(e); box.removeClass("is-on"); });
     svg.addEventListener("pointermove", (e) => {
       if (x0 === null) return;
       const x1 = rel(e); if (Math.abs(x1 - x0) < 0.01) return;
-      box.setCssStyles({ display: "block", left: Math.min(x0, x1) * 100 + "%", width: Math.abs(x1 - x0) * 100 + "%" });
+      box.addClass("is-on"); box.setCssStyles({ left: Math.min(x0, x1) * 100 + "%", width: Math.abs(x1 - x0) * 100 + "%" });
     });
     svg.addEventListener("pointerup", (e) => {
       if (x0 === null) return;
-      const x1 = rel(e); const a = x0; x0 = null; box.setCssStyles({ display: "none" });
+      const x1 = rel(e); const a = x0; x0 = null; box.removeClass("is-on");
       if (Math.abs(x1 - a) < 0.02) return;
       const W = 760, L = 18, R = 18;
       const [lo, hi] = this.range ?? (spectrumSvgRange(this.sigs(), this.tab));

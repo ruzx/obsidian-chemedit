@@ -92,6 +92,9 @@ esbuild
         sourcemap: prod ? false : "inline", 
         treeShaking: true,
         outfile: "main.js",
+        // Ketcher only draws with Paper.js. The full file also holds PaperScript, which runs text as code; the core does not.
+        alias: { paper: "./node_modules/paper/dist/paper-core.js" },
+        tsconfigRaw: '{}', // strict types are for checking only
         plugins: [workerPlugin(), i18nPlugin({ dirs: ["."], runtime: "universal/i18n/i18n.ts" }), mockFsPlugin, removeDynamicCodePlugin],
     })
     .catch(() => process.exit(1));

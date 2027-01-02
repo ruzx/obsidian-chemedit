@@ -9,12 +9,12 @@ import { errMsg } from "../chem/util";
 import { parseEmbedSize } from "../attach/inbox";
 import { Style3D } from "../render/model3d";
 import { Model3DView, Source3D, View3DSetup, View3DState } from "./view3d";
-import { flatOf, saveModel, saveShapes } from "./files3d";
+import { flatOf, saveForXtb, saveModel, saveShapes } from "./files3d";
 import { qmSideBySide, runOwn } from "./qmrun";
-import { findXtb, runXtb, xtbSideBySide } from "./xtbrun";
 import { logError } from "./feedback";
+import { settleOnCanvas } from "./canvas3d";
 
-export type Look3D = Pick<View3DSetup, "palette" | "state" | "save" | "smiles" | "saveAll" | "estimate" | "xtb">;
+export type Look3D = Pick<View3DSetup, "palette" | "state" | "save" | "smiles" | "saveAll" | "estimate" | "xtb" | "settle">;
 
 /** The reader's own choices for the 3D view. */
 export function look3D(plugin: ChemEditPlugin, name?: string): Look3D {
@@ -25,20 +25,18 @@ export function look3D(plugin: ChemEditPlugin, name?: string): Look3D {
     smiles: (m) => docToSmiles(flatOf(m)),
     saveAll: (list, about) => { void saveShapes(plugin, list, about, name ?? plugin.app.workspace.getActiveFile()?.basename ?? "Structure"); },
     estimate: !s.optimize3d,
-    xtb: () => {
-      const program = findXtb(s.xtbPath), solvent = program ? s.xtbSolvent : "none";
-      return { solvent, solvents: !!program, sideBySide: solvent === "none" ? qmSideBySide() : xtbSideBySide(), setSolvent: (v) => { s.xtbSolvent = v; void plugin.saveSettings(); }, run: (m, job, signal, tell) => (solvent === "none" ? runOwn(m, job, signal, tell) : runXtb(program, m, solvent, job, signal)) };
-    },
+    settle: (view) => settleOnCanvas(plugin, view),
+    xtb: () => ({ sideBySide: qmSideBySide(), run: runOwn, handOver: (m, solvent) => { void saveForXtb(plugin, m, solvent, name ?? plugin.app.workspace.getActiveFile()?.basename ?? "Structure"); } }),
   };
 }
 
-/** ```chem3d block: the structure as a turnable 3D model. The first lines may set style: / hydrogens: / labels: / height:. */
+/** ```chem3d block: the structure as a turnable 3D model. The first lines may set style: / hydrogens: / labels: / height: / turn: / zoom:. */
 export function chem3dBlock(plugin: ChemEditPlugin, source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext, menu?: (m: Menu, doc: ChemDoc, real?: Source3D) => void) {
   const opts: Record<string, string> = {};
   const lines = source.split(/\r?\n/);
   let k = 0;
   for (; k < lines.length; k++) {
-    const m = /^\s*(style|hydrogens|labels|height|spin)\s*:\s*(.+?)\s*$/i.exec(lines[k]);
+    const m = /^\s*(style|hydrogens|labels|height|spin|turn|zoom)\s*:\s*(.+?)\s*$/i.exec(lines[k]);
     if (!m) { if (!lines[k].trim()) continue; break; }
     opts[m[1].toLowerCase()] = m[2].toLowerCase();
   }
@@ -57,6 +55,9 @@ export function chem3dBlock(plugin: ChemEditPlugin, source: string, el: HTMLElem
     labels: yes(opts.labels, false),
     spin: yes(opts.spin, false),
   };
+  const [rotX, rotY] = (opts.turn ?? "").split(/[\s,]+/).map(parseFloat), zoom = parseFloat(opts.zoom ?? "");
+  if (Number.isFinite(rotX) && Number.isFinite(rotY)) { state.rotX = rotX; state.rotY = rotY; }
+  if (zoom > 0) state.zoom = Math.max(0.35, Math.min(12, zoom));
   const wrap = el.createDiv({ cls: "chemedit-block is-left" });
   const view = new Model3DView(wrap, real ?? doc!, {
     height: parseInt(opts.height || "") || s.model3dHeight, ...look3D(plugin), state, cacheKey: text,

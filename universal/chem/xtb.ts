@@ -1,7 +1,7 @@
-// Talking to the free quantum-chemistry program xtb (GFN2-xTB, Grimme group): the input it gets, and what is read from its output.
-// The program itself is not part of ChemEdit. Starting it is in src/plugin/xtbrun.ts.
+// Talking to the free quantum-chemistry program xtb (GFN2-xTB, Grimme group): the command it gets, and what its results mean.
+// The program itself is not part of ChemEdit, and ChemEdit does not start it: the reader does.
 import { atomicNumber } from "./elements";
-import { covalentRadius, Model3D, modelToXyz } from "./geom3d";
+import { covalentRadius, Model3D } from "./geom3d";
 
 /** Solvents of the ALPB model for GFN2-xTB, by the name xtb uses. */
 export const XTB_SOLVENTS: Record<string, string> = {
@@ -28,7 +28,6 @@ export function xtbProblem(m: Model3D): string {
   return heavy ? `GFN2-xTB has no parameters for ${heavy.el}.` : "";
 }
 
-export const xtbInput = (m: Model3D) => modelToXyz(m, "ChemEdit");
 export function xtbArgs(file: string, m: Model3D, solvent: string, job: XtbJob): string[] {
   return [file, "--gfn", "2", "--chrg", String(totalCharge(m)), "--uhf", String(unpaired(m)), ...(solvent && solvent !== "none" ? ["--alpb", solvent] : []), job === "free" ? "--ohess" : "--opt", "--norestart"];
 }
@@ -46,24 +45,6 @@ export interface XtbResult {
   /** a minimum has none */
   imaginary?: number;
   x: Float64Array;
-}
-
-/** Reads the output and the file xtbopt.xyz. A sentence when the calculation did not work. */
-export function readXtb(out: string, xyz: string | null, n: number): XtbResult | string {
-  const num = (re: RegExp) => { const all = [...out.matchAll(re)]; return all.length ? parseFloat(all[all.length - 1][1]) : undefined; };
-  const energy = num(/TOTAL ENERGY\s+(-?\d+\.\d+)\s+Eh/g);
-  if (/FAILED TO CONVERGE GEOMETRY|GEOMETRY OPTIMIZATION FAILED/i.test(out)) return "xtb could not finish the optimization: the shape was still moving.";
-  if (energy === undefined || !xyz) {
-    if (/SCF not converged|Self consistent charge iterator did not converge|scf.*not converge/i.test(out)) return "xtb found no stable electron distribution. Check the charge.";
-    const line = out.split("\n").find((l) => /\[ERROR\]|abnormal termination|error/i.test(l));
-    return `xtb stopped without a result${line ? `: ${line.replace(/[#*|]/g, "").trim().slice(0, 160)}` : "."}`;
-  }
-  const rows = xyz.trim().split(/\r?\n/).slice(2), x = new Float64Array(3 * n);
-  if (rows.length !== n) return "xtb gave back another number of atoms.";
-  for (let i = 0; i < n; i++) { const c = rows[i].trim().split(/\s+/); for (let k = 0; k < 3; k++) x[3 * i + k] = parseFloat(c[k + 1]); }
-  if (!x.every(Number.isFinite)) return "The coordinates from xtb could not be read.";
-  const free = num(/TOTAL FREE ENERGY\s+(-?\d+\.\d+)\s+Eh/g), dip = /molecular dipole:[\s\S]*?full:\s+\S+\s+\S+\s+\S+\s+(\d+\.\d+)/.exec(out);
-  return { energy: energy * HARTREE, free: free === undefined ? undefined : free * HARTREE, gap: num(/HOMO-LUMO GAP\s+(-?\d+\.\d+)\s+eV/gi), dipole: dip ? parseFloat(dip[1]) : undefined, imaginary: num(/# imaginary freq\.\s+(\d+)/g), x };
 }
 
 const METAL = (el: string) => { const z = atomicNumber(el); return !(z <= 2 || (z >= 5 && z <= 10) || (z >= 14 && z <= 18) || (z >= 33 && z <= 36) || (z >= 52 && z <= 54)); };

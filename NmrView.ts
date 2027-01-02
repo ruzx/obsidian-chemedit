@@ -4,11 +4,12 @@
 // Fully offline: OpenChemLib reads the structure, the increment engine (NmrPredict) predicts.
 
 import { App, MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, Menu, Notice, TFile, normalizePath, setIcon } from 'obsidian';
-import { ChemDataEngine } from './ChemDataEngine';
+import { ChemDataEngine, type Ocl, type OclMolecule } from './ChemDataEngine';
 import { molFromOCL } from './NmrMol';
 import { predictNmr, acsText, spectrumSvg, SOLVENTS, solventOf, carbonMHz, NmrPrediction, Nucleus, PredSignal, multipletRange, spectrumRange } from './NmrSpectrum';
 import { setSvg, getMarkdownViewForPath, sameBlock } from './utils';
 import { insertAfterBlock as insertAfter, writeBlockOptions as writeOptions } from './universal/plugin/blockopts';
+import type ChemEditPlugin from './main';
 
 const MHZ = [300, 400, 500, 600];
 const SVG_ID = () => `cenmr${Math.random().toString(36).slice(2, 8)}`;
@@ -18,7 +19,7 @@ const SVG_ID = () => `cenmr${Math.random().toString(36).slice(2, 8)}`;
 // ---------------------------------------------------------------------------
 
 /** SMILES (reaction SMILES -> product side) or molfile -> OpenChemLib molecule with 2D coordinates. */
-export function oclMoleculeFrom(OCL: any, src: string): any {
+export function oclMoleculeFrom(OCL: Ocl, src: string): OclMolecule {
     let s = src.trim();
     const isMolfile = /V2000|V3000|M {2}END/.test(s);
     if (!isMolfile) {
@@ -35,10 +36,11 @@ export function oclMoleculeFrom(OCL: any, src: string): any {
 }
 
 /** Predict both nuclei for a structure string. Requires OpenChemLib (lazy-loaded). */
-export async function predictNmrFor(src: string): Promise<{ pred: NmrPrediction, mol: any }> {
+export async function predictNmrFor(src: string): Promise<{ pred: NmrPrediction, mol: OclMolecule }> {
     await ChemDataEngine.init();
     const OCL = ChemDataEngine.getOCL();
     if (!OCL) throw new Error('OpenChemLib is not available');
+    if (!OCL) throw new Error('the chemistry engine did not start');
     const mol = oclMoleculeFrom(OCL, src);
     const m = molFromOCL(OCL, mol);
     if (!m.atoms.length) throw new Error('No structure');
@@ -101,7 +103,7 @@ const VIEW_STATE = new Map<string, { tab: Nucleus; range?: [number, number]; sho
 
 export class NmrBlock extends MarkdownRenderChild {
     private pred!: NmrPrediction;
-    private oclMol: any;
+    private oclMol: OclMolecule;
     private tab: Nucleus = '1H';
     private mhz = 400;
     private solvent = SOLVENTS[0];
@@ -110,9 +112,11 @@ export class NmrBlock extends MarkdownRenderChild {
     private both = true;
     private name = '';
 
-    constructor(private plugin: any, el: HTMLElement, private src: string, private ctx: MarkdownPostProcessorContext) { super(el); }
+    constructor(private plugin: ChemEditPlugin, el: HTMLElement, private src: string, private ctx: MarkdownPostProcessorContext) { super(el); }
 
-    async onload() {
+    onload() { void this.start(); }
+
+    private async start() {
         const { opts, rest } = parseOptions(this.src);
         const struct = opts.smiles || opts.mol || rest;
         const root = this.containerEl.createDiv({ cls: 'ce-nmr' });
@@ -224,7 +228,7 @@ export class NmrBlock extends MarkdownRenderChild {
     /** OpenChemLib depiction + one highlight circle per heavy atom (matched via OCL's atom event circles). */
     private drawStructure(st: HTMLElement) {
         const id = SVG_ID();
-        let svgText: string = this.oclMol.toSVG(260, 200, id, { autoCrop: true, autoCropMargin: 14, suppressChiralText: true, noStereoProblem: true });
+        let svgText = this.oclMol.toSVG(260, 200, id, { autoCrop: true, autoCropMargin: 14, suppressChiralText: true, noStereoProblem: true });
         // theme-aware: black bonds/labels follow the text colour
         svgText = svgText.replace(/rgb\(0,0,0\)/g, 'currentColor');
         const svg = setSvg(st, svgText);
@@ -290,15 +294,15 @@ export class NmrBlock extends MarkdownRenderChild {
         let x0: number | null = null;
         const box = sp.createDiv({ cls: 'ce-nmr-brush' });
         const rel = (e: PointerEvent) => { const r = svg.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
-        svg.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; x0 = rel(e); box.setCssStyles({ display: 'none' }); });
+        svg.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; x0 = rel(e); box.removeClass('is-on'); });
         svg.addEventListener('pointermove', (e) => {
             if (x0 === null) return;
             const x1 = rel(e); if (Math.abs(x1 - x0) < 0.01) return;
-            box.setCssStyles({ display: 'block', left: Math.min(x0, x1) * 100 + '%', width: Math.abs(x1 - x0) * 100 + '%' });
+            box.addClass('is-on'); box.setCssStyles({ left: Math.min(x0, x1) * 100 + '%', width: Math.abs(x1 - x0) * 100 + '%' });
         });
         svg.addEventListener('pointerup', (e) => {
             if (x0 === null) return;
-            const x1 = rel(e); const a = x0; x0 = null; box.setCssStyles({ display: 'none' });
+            const x1 = rel(e); const a = x0; x0 = null; box.removeClass('is-on');
             if (Math.abs(x1 - a) < 0.02) return;
             const W = 760, L = 18, R = 18;
             const [lo, hi] = this.range ?? spectrumRange(this.sigs(), this.tab);

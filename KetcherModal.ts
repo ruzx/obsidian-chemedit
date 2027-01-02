@@ -1,19 +1,23 @@
 // KetcherModal.ts
 import { App, Menu, Modal, Notice, Setting } from 'obsidian';
-import React from 'react';
-import ReactDOM from 'react-dom';
+import { createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import type { Ketcher } from 'ketcher-core';
 import KetcherReact from './KetcherLazy';
 import type ChemEditPlugin from './main';
 import { LINE_UP, checkKet, lineUpInKetcher, loadDraft, saveDraft, showInKetcher, type KetProblem } from './KetcherTools';
-import { createFile, extractDataFromSvg, embedDataInSvg, createRoot, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
+import { createFile, extractDataFromSvg, embedDataInSvg, createRoot, svgTextOf, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
+
+/** Parts of Ketcher's editor that outlive its window in some versions. */
+interface EditorParts { events?: unknown; shortcuts?: { disable?(): void } }
 
 export class KetcherModal extends Modal {
     plugin: ChemEditPlugin; 
     initialData: string; 
     format: string; 
     onSave: (data: string, isFile: boolean, format?: string) => void; 
-    ketcherInstance: any = null; 
-    reactRoot: any = null; 
+    ketcherInstance: Ketcher | null = null; 
+    reactRoot: Root | null = null; 
     isSavingAsFile: string | null = null;
     opts: { title?: string; saveLabel?: string; recovered?: boolean };
     private changed = false; private saved = false; private closedByButton = false;
@@ -41,23 +45,23 @@ export class KetcherModal extends Modal {
             } 
         }
         
-        this.modalEl.setCssStyles({ width: "85vw", height: "85vh" }); 
-        contentEl.setCssStyles({ height: this.opts.title ? "calc(100% - 48px)" : "100%", display: "flex", flexDirection: "column" });
+        this.modalEl.addClass("ce-k-modal-el"); 
+        contentEl.addClass("ce-k-content-el"); contentEl.setCssStyles({ height: this.opts.title ? "calc(100% - 48px)" : "100%" });
         
         const reactContainer = contentEl.createDiv({ cls: 'chemedit-ketcher' });
         reactContainer.toggleClass('is-dark', this.plugin.settings.darkEditor && activeDocument.body.hasClass('theme-dark'));
-        reactContainer.setCssStyles({ flex: "1 1 auto", width: "100%", minHeight: "400px", position: "relative" });
+        reactContainer.addClass("ce-k-react-container");
         
-        const element = React.createElement(KetcherReact, {
+        const element = createElement(KetcherReact, {
             data: this.initialData, 
-            onInit: async (ketcher: any) => { 
+            onInit: (ketcher) => { 
                 this.ketcherInstance = ketcher; 
                 
                 // --- Apply custom publication styles (ACS 1996, RSC, Wiley, etc.) ---
                 const styleSettings = getKetcherStyleSettings(this.plugin.settings.drawingStyle);
                 if (Object.keys(styleSettings).length > 0) {
                     try { 
-                        await ketcher.setSettings(styleSettings); 
+                        ketcher.setSettings(styleSettings); 
                     } catch (e) {
                         console.warn("ChemEdit: Failed to apply Ketcher style settings.", e);
                     } 
@@ -66,15 +70,11 @@ export class KetcherModal extends Modal {
             onChange: () => this.onDrawingChange()
         });
         
-        if (createRoot) { 
-            this.reactRoot = createRoot(reactContainer); 
-            this.reactRoot.render(element); 
-        } else { 
-            ReactDOM.render(element, reactContainer); 
-        }
+        this.reactRoot = createRoot(reactContainer);
+        this.reactRoot.render(element);
 
         const btnContainer = contentEl.createDiv(); 
-        btnContainer.setCssStyles({ display: "flex", justifyContent: "flex-end", marginTop: "10px", paddingTop: "10px", gap: "10px" });
+        btnContainer.addClass("ce-k-btn-container");
         
         if (this.opts.title) this.setTitle(this.opts.title);
         this.addTools(btnContainer, reactContainer);
@@ -83,7 +83,7 @@ export class KetcherModal extends Modal {
         const cancelBtn = btnContainer.createEl("button", { text: "Cancel" });
 
         const doSave = async (formatToGet: string) => {
-            if (!this.ketcherInstance || (!this.ketcherInstance.editor && !this.ketcherInstance.server)) { 
+            if (!this.ketcherInstance?.editor) { 
                 new Notice("Ketcher is still initializing..."); 
                 return; 
             }
@@ -95,17 +95,7 @@ export class KetcherModal extends Modal {
                 try {
                     if (isPolyglotSvg) {
                         const ket = await this.ketcherInstance.getKet(); 
-                        let svgText = ""; 
-                        const img = await this.ketcherInstance.generateImage(ket, { outputFormat: 'svg' });
-                        
-                        if (typeof img === 'string') { 
-                            if (img.startsWith('data:image/svg+xml;base64,')) svgText = atob(img.split(',')[1]); 
-                            else if (img.startsWith('data:image/svg+xml;utf8,')) svgText = decodeURIComponent(img.split(',')[1]); 
-                            else svgText = img; 
-                        } else if (img instanceof Blob) { 
-                            svgText = await img.text(); 
-                        }
-                        
+                        const svgText = await svgTextOf(await this.ketcherInstance.generateImage(ket, { outputFormat: 'svg' }));
                         resultData = embedDataInSvg(svgText, ket, 'ket'); 
                         finalFormat = 'svg'; 
                     } else {
@@ -123,7 +113,7 @@ export class KetcherModal extends Modal {
                                 break;
                             case 'cdxml': 
                                 try {
-                                    resultData = typeof k.getCDXml === 'function' ? await k.getCDXml() : await k.getCdxml();
+                                    resultData = await k.getCDXml();
                                     // Inject our custom Publication style measurements directly into the raw XML string
                                     resultData = applyCDXMLStyle(resultData, this.plugin.settings.drawingStyle);
                                 } catch  {
@@ -137,7 +127,7 @@ export class KetcherModal extends Modal {
                                 break;
                             case 'rxn': 
                                 try {
-                                    resultData = typeof k.getRxn === 'function' ? await k.getRxn() : await k.getRxnfile();
+                                    resultData = await k.getRxn();
                                 } catch  {
                                     new Notice("RXN export failed. Saving as .mol instead.");
                                     resultData = await k.getMolfile();
@@ -151,19 +141,15 @@ export class KetcherModal extends Modal {
                             case 'rdf':
                             case 'cml': {
                                 // Use Ketcher's real writers (previously these silently wrote MOL data)
-                                const getter = finalFormat === 'sdf' ? k.getSdf : finalFormat === 'rdf' ? k.getRdf : k.getCml;
-                                if (typeof getter === 'function') { resultData = await getter.call(k); break; }
-                                new Notice(`${finalFormat.toUpperCase()} export is not available in this Ketcher build. Saving as .mol instead.`);
-                                resultData = await k.getMolfile();
-                                finalFormat = "mol";
-                                if (this.isSavingAsFile) this.isSavingAsFile = this.isSavingAsFile.replace(/\.(sdf|rdf|cml)$/i, '.mol');
+                                resultData = await (finalFormat === 'sdf' ? k.getSdf() : finalFormat === 'rdf' ? k.getRdf() : k.getCml());
                                 break;
                             }
                             case 'inchi': case 'smarts': case 'fasta': case 'sequence': case 'idt': case 'helm': case 'biln': {
-                                const getter = { inchi: 'getInchi', smarts: 'getSmarts', fasta: 'getFasta', sequence: 'getSequence', idt: 'getIdt' }[finalFormat];
+                                const writers: Record<string, () => Promise<string>> = { inchi: () => k.getInchi(), smarts: () => k.getSmarts(), fasta: () => k.getFasta(), sequence: () => k.getSequence(), idt: () => k.getIdt() };
+                                const write = writers[finalFormat];
                                 // never put MOL data into a file or block of another format
-                                if (!getter || typeof k[getter] !== 'function') { new Notice(`Ketcher cannot write ${finalFormat.toUpperCase()}. Nothing was changed; use "Save as File..." to keep this drawing in another format.`, 8000); return; }
-                                resultData = await k[getter]();
+                                if (!write) { new Notice(`Ketcher cannot write ${finalFormat.toUpperCase()}. Nothing was changed; use "Save as File..." to keep this drawing in another format.`, 8000); return; }
+                                resultData = await write();
                                 break;
                             }
                             default: 
@@ -221,7 +207,7 @@ export class KetcherModal extends Modal {
 
     /** Check and Line up buttons, and a copy of the drawing while it is unsaved. */
     private addTools(bar: HTMLElement, canvas: HTMLElement) {
-        const ready = () => !!this.ketcherInstance?.editor;
+        const ready = () => this.ketcherInstance?.editor ? this.ketcherInstance : null;
         const checkBtn = bar.createEl("button", { text: "Check", cls: "chemedit-check-btn" });
         const lineBtn = bar.createEl("button", { text: "Line up" });
         lineBtn.title = "Line up the selected structures, arrows and texts, or everything if nothing is selected";
@@ -235,18 +221,20 @@ export class KetcherModal extends Modal {
             checkBtn.title = problems.map((p) => p.message).join("\n") || "Nothing to report";
         };
         checkBtn.onclick = async (e) => {
-            if (!ready()) return;
-            try { showCheck(await this.ketcherInstance.getKet()); } catch { return; }
+            const k = ready();
+            if (!k) return;
+            try { showCheck(await k.getKet()); } catch { return; }
             if (!problems.length) { new Notice("Nothing to report in this drawing"); return; }
             const menu = new Menu();
-            for (const p of problems.slice(0, 15)) menu.addItem((i) => i.setTitle(p.message).setIcon(p.level === "error" ? "circle-x" : "info").onClick(() => showInKetcher(this.ketcherInstance, p.at)));
+            for (const p of problems.slice(0, 15)) menu.addItem((i) => i.setTitle(p.message).setIcon(p.level === "error" ? "circle-x" : "info").onClick(() => showInKetcher(k, p.at)));
             menu.showAtMouseEvent(e);
         };
         lineBtn.onclick = (e) => {
-            if (!ready()) return;
+            const k = ready();
+            if (!k) return;
             const menu = new Menu();
             for (const [how, label] of LINE_UP) menu.addItem((i) => i.setTitle(label).onClick(async () => {
-                try { await lineUpInKetcher(this.ketcherInstance, how); } catch (err) { console.error("ChemEdit: line up failed", err); new Notice("Could not line up this drawing"); }
+                try { await lineUpInKetcher(k, how); } catch (err) { console.error("ChemEdit: line up failed", err); new Notice("Could not line up this drawing"); }
             }));
             menu.showAtMouseEvent(e);
         };
@@ -258,9 +246,10 @@ export class KetcherModal extends Modal {
             if (touched) this.changed = true;
             window.clearTimeout(this.watchTimer);
             this.watchTimer = window.setTimeout(() => { void (async () => {
-                if (!ready() || !canvas.isConnected) return;
+                const k = ready();
+                if (!k || !canvas.isConnected) return;
                 try {
-                    const ket: string = await this.ketcherInstance.getKet();
+                    const ket = await k.getKet();
                     if (!canvas.isConnected || this.saved) return;
                     showCheck(ket);
                     if (this.changed) saveDraft(this.app, { ket, at: Date.now(), open: true });
@@ -277,27 +266,14 @@ export class KetcherModal extends Modal {
             saveDraft(this.app, d ? { ...d, open: false } : null);
             if (d && !this.closedByButton) new Notice('Closed without saving. The command "Recover the last unsaved drawing" brings it back.', 8000);
         }
-        try { 
-            const editor = this.ketcherInstance?.editor; 
-            if (editor) { 
-                if (editor.events) { 
-                    editor.events = { on: () => {}, off: () => {}, emit: () => {} }; 
-                } 
-                if (editor.shortcuts && typeof editor.shortcuts.disable === 'function') { 
-                    editor.shortcuts.disable(); 
-                } 
-            } 
+        try {
+            const editor = this.ketcherInstance?.editor as EditorParts | undefined;
+            if (editor?.events) editor.events = { on: () => {}, off: () => {}, emit: () => {} };
+            editor?.shortcuts?.disable?.();
         } catch  { /* not needed here */ }
-        
-        const container = this.contentEl.querySelector("div");
-        if (container) { 
-            if (this.reactRoot) { 
-                this.reactRoot.unmount(); 
-                this.reactRoot = null; 
-            } else { 
-                ReactDOM.unmountComponentAtNode(container); 
-            } 
-        }
+
+        this.reactRoot?.unmount();
+        this.reactRoot = null;
         this.contentEl.empty(); 
         
         // Reboot the headless engine now that the modal is closed to handle future rendering requests
@@ -350,7 +326,7 @@ export class SaveFileModal extends Modal {
             );
             
         window.setTimeout(() => { 
-            const input = contentEl.querySelector('input[type="text"]') as HTMLInputElement; 
+            const input = contentEl.querySelector<HTMLInputElement>('input[type="text"]'); 
             if (input) input.focus(); 
         }, 50);
     }

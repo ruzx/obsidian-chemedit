@@ -10,8 +10,10 @@ import { parseAny } from './universal/chem/index';
 import type { ChemDoc } from './universal/chem/model';
 import { predictNmrText } from './NmrView';
 import { copyStructurePng, copyStructureSvg } from './Mol3D';
+import { iupacOf } from './universal/plugin/bridges/types';
+import type ChemEditPlugin from './main';
 
-export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
+export function populateChemicalMenu(menu: Menu, plugin: ChemEditPlugin, smiles: string) {
     
     // --- DATABASE ACTIONS ---
     menu.addItem((item) => {
@@ -65,7 +67,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                 const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smiles)}/property/IUPACName/JSON`);
                 
                 if (res.status === 200) { 
-                    const iupac = res.json.PropertyTable.Properties[0].IUPACName;
+                    const iupac = iupacOf(res.json);
                     await navigator.clipboard.writeText(iupac); 
                     new Notice("IUPAC Name copied!"); 
                 } else { 
@@ -145,7 +147,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
     addCustomLink(s.contextUrl4Name, s.contextUrl4, "link");
 }
 
-export function showChemicalContextMenu(plugin: any, e: MouseEvent, smiles: string) {
+export function showChemicalContextMenu(plugin: ChemEditPlugin, e: MouseEvent, smiles: string) {
     e.preventDefault();
     const menu = new Menu();
     populateChemicalMenu(menu, plugin, smiles);

@@ -1,6 +1,6 @@
 // main.ts
 import { markFrame } from './universal/plugin/frame';
-import { Plugin, Command, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
+import { Plugin, Command, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
 import { initExcalidrawBridge } from './ExcalidrawBridge';
 import { initCanvasBridge } from './CanvasBridge';
 
@@ -20,7 +20,10 @@ import { LabView, LAB_VIEW, PageId } from './universal/plugin/lab';
 import { PlanView, PLAN_VIEW, SynthesisPlanBlock } from './universal/plugin/synthplan';
 import { SynthesisMapBlock } from './universal/plugin/synthmap';
 import { LabEmbedBlock } from './universal/plugin/embeds';
-import { CalcRenderer } from './universal/plugin/calcview';
+import { CalcRenderer, calcBlock, insertCalc } from './universal/plugin/calcview';
+import { registerMyCalcs } from './universal/plugin/mycalcs';
+import { CALCS } from './universal/chem/calcs';
+import { looksLikeSmiles } from './universal/chem/index';
 import { BlockPicker } from './universal/plugin/inserts';
 import { createUniHost, migrateOldDashboardSettings } from './universal/host';
 import { openFeedback, captureErrors } from './universal/plugin/feedback';
@@ -29,7 +32,6 @@ import { SiProjectModal } from './universal/plugin/sinote';
 import { LabPhotoModal } from './universal/plugin/photocode';
 import { pasteStructure as pasteChem, registerChemPaste } from './universal/plugin/chempaste';
 import type { ChemPaste } from './universal/plugin/clipboard';
-import { fileStamp } from './universal/plugin/dates';
 import { PhotoModal as UniPhotoModal, elnCtxForFile as uniElnCtx } from './universal/plugin/labbook';
 import { setJournalStyle } from './universal/chem/journals';
 import { inlineAt, inlineText } from './universal/chem/inline';
@@ -54,11 +56,11 @@ import { MatrixElnRenderer } from './MatrixEln';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
 import { populateChemicalMenu } from './SharedContextMenu';
-import { ChemScriptEngine } from './ScriptEngine'; // <-- NEW IMPORT
 
 // Re-export utils so ExcalidrawBridge / CanvasBridge don't break
 export { embedDataInSvg, extractDataFromSvg } from './utils';
 import { EXTS_3D, extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg, drawingClass } from './utils';
+import type { ElnData } from './elntypes';
 import { simpleCommand } from './universal/plugin/simple';
 import { headerButtons, noteWith, StartModal } from './universal/plugin/start';
 import { NmrBlock, nmrBlock } from './NmrView';
@@ -69,6 +71,7 @@ import { docToSmiles, parseAny } from './universal/chem/index';
 import { CDX_VIEW_TYPE, CdxFileView, editCdxCopy, isOfficeFile, openOffice, pickOfficeFile, readStructureFile, saveStructureFile } from './ChemDrawFiles';
 import { CheckModal, activeEditor, announceDraft, checkFile, checkNote, loadDraft, splitNamedSmiles } from './KetcherTools';
 import { UNITS_BLOCK, renderUnits } from './universal/units/block';
+import { fileStamp, isoDate } from './universal/plugin/dates';
 
 /** file types ChemEdit's own reader understands */
 const parseExts = new Set(['mol', 'sdf', 'cdxml', 'cdx', 'ket', 'rxn', 'smi', 'cml', 'chemedit']);
@@ -77,7 +80,6 @@ export default class ChemEditPlugin extends Plugin {
     settings: ChemEditSettings;
     public api: ChemEditAPI; 
     public renderer: ChemRenderer;
-    public scriptEngine: ChemScriptEngine | null = null; // <-- PROPER TYPE
 
     // DELEGATE RENDERER VARIABLES FOR BACKWARD COMPATIBILITY
     get headlessKetcher() { return this.renderer?.headlessKetcher; }
@@ -129,15 +131,10 @@ export default class ChemEditPlugin extends Plugin {
         if (this.settings.enableExcalidrawBridge) initExcalidrawBridge(this);
         if (this.settings.enableCanvasBridge) initCanvasBridge(this);
 
-        // --- NEW: LOAD SCRIPT ENGINE AFTER VAULT IS READY ---
         this.app.workspace.onLayoutReady(async () => {
             window.setTimeout(() => { void ChemDataEngine.init(); }, 2000); // whoever needs it earlier calls init() too
             announceDraft(this.app);
             if (this.firstRun) { void this.saveSettings(); this.openStart(); }
-            if (this.settings.enableScripting) {
-                this.scriptEngine = new ChemScriptEngine(this);
-                await this.scriptEngine.loadScripts();
-            }
         });
     }
 
@@ -173,7 +170,7 @@ export default class ChemEditPlugin extends Plugin {
                 const svgContainer = createDiv(); 
                 setSvg(svgContainer, namespaceSvgIds(newData)); 
                 const svgNode = svgContainer.querySelector('svg'); 
-                if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } 
+                if (svgNode) { svgNode.addClass("ce-k-svg-node"); } 
                 wrapper.appendChild(svgContainer);
             } else {
                 const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false);
@@ -205,6 +202,7 @@ export default class ChemEditPlugin extends Plugin {
                 if (file instanceof TFile && /^(png|jpe?g|webp|gif|bmp)$/i.test(file.extension)) menu.addItem((i) => i.setTitle('Annotate a copy (arrows, circles, labels)').setIcon('pencil').onClick(() => new AnnotateModal(this.app, file, this.app.workspace.getActiveFile()?.path).open()));
             }));
             const calc = new CalcRenderer(this.uni);
+            registerMyCalcs(this.uni);
             this.registerMarkdownCodeBlockProcessor("chem-calc", (src, el, ctx) => calc.render("chem-calc", src, el, ctx));
             this.registerMarkdownCodeBlockProcessor("chem-units", (src, el) => renderUnits(el, src));
             // The same experiment table as ChemEdit Universal; the 1.x table stays available in the settings.
@@ -234,7 +232,7 @@ export default class ChemEditPlugin extends Plugin {
         }
 
         this.registerMarkdownPostProcessor(async (el, ctx) => {
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null); 
+            const walker = activeDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT, null); 
             const nodes: Text[] = []; let node;
             while ((node = walker.nextNode())) nodes.push(node as Text);
             
@@ -284,13 +282,13 @@ export default class ChemEditPlugin extends Plugin {
             
             if (lines.length > 1) {
                 const grid = el.createDiv(); 
-                grid.setCssStyles({ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(140px, 1fr))`, gap: "10px", margin: "10px 0" });
+                grid.addClass("ce-k-grid");
                 
                 for (const line of lines) {
                     const { smiles, name } = splitNamedSmiles(line);
                     
                     const cell = grid.createDiv(); 
-                    cell.setCssStyles({ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" });
+                    cell.addClass("ce-k-cell");
                     
                     this.renderer.renderSmilesBlock(smiles, cell, ctx, true, 140, 140); 
                     
@@ -356,7 +354,7 @@ export default class ChemEditPlugin extends Plugin {
 
         this.addCommand({
             id: 'view-3d', name: 'View structure in 3D (at cursor, selected SMILES, or draw)',
-            editorCallback: (editor: Editor, view: MarkdownView) => {
+            editorCallback: (editor: Editor) => {
                 const doc = structureAt(this.uni, editor, ['smiles', 'mol', 'sdf', 'cdxml', 'ket', 'rxn']);
                 if (doc) { new Structure3DModal(this.app, doc, look3D(this.uni)).open(); return; }
                 new KetcherModal(this, "", "smiles", (newData, isFile) => {
@@ -381,7 +379,7 @@ export default class ChemEditPlugin extends Plugin {
         this.addCommand({
             id: 'export-note-to-cdxml',
             name: 'Export note to ChemDraw (.cdxml)',
-            editorCallback: async (editor: Editor, view: MarkdownView) => {
+            editorCallback: async (editor: Editor, view) => {
                 const text = editor.getValue();
                 const structures: { smiles: string, name: string }[] = [];
                 
@@ -406,9 +404,9 @@ export default class ChemEditPlugin extends Plugin {
                 const elnRegex = /```eln\s*\n([\s\S]*?)\n```/g;
                 while ((match = elnRegex.exec(text)) !== null) {
                     try {
-                        const parsed = parseYaml(match[1]);
-                        if (parsed.reactants) parsed.reactants.forEach((r:any) => { if(r.smiles) structures.push({ smiles: r.smiles, name: r.name || "" }); });
-                        if (parsed.products) parsed.products.forEach((p:any) => { if(p.smiles) structures.push({ smiles: p.smiles, name: p.name || "" }); });
+                        const parsed = parseYaml(match[1]) as ElnData;
+                        if (parsed.reactants) parsed.reactants.forEach((r) => { if(r.smiles) structures.push({ smiles: r.smiles, name: r.name || "" }); });
+                        if (parsed.products) parsed.products.forEach((p) => { if(p.smiles) structures.push({ smiles: p.smiles, name: p.name || "" }); });
                     } catch { /* not needed here */ }
                 }
                 
@@ -520,7 +518,7 @@ export default class ChemEditPlugin extends Plugin {
                         }
 
                         // Create encompassing group node
-                        const groupNode = doc.createElement("group");
+                        const groupNode = doc.createElementNS(null, "group");
                         groupNode.setAttribute("id", (maxId++).toString());
 
                         const pageNode = doc.querySelector("page");
@@ -533,13 +531,13 @@ export default class ChemEditPlugin extends Plugin {
                             if (struct.name) {
                                 const labelY = (maxY - currentCenterY) * scale + targetCenterY + 25;
                                 
-                                const tNode = doc.createElement("t");
+                                const tNode = doc.createElementNS(null, "t");
                                 tNode.setAttribute("id", (maxId++).toString());
                                 tNode.setAttribute("p", `${targetCenterX.toFixed(2)} ${labelY.toFixed(2)}`);
                                 tNode.setAttribute("LabelAlignment", "Center");
                                 tNode.setAttribute("LabelJustification", "Center");
                                 
-                                const sNode = doc.createElement("s");
+                                const sNode = doc.createElementNS(null, "s");
                                 sNode.setAttribute("font", "3");
                                 sNode.setAttribute("size", "14"); // Standard ~14pt sizing for visual clarity
                                 sNode.setAttribute("color", "0");
@@ -614,6 +612,12 @@ ${masterFragments}
         } });
         this.addCommand({ id: 'recover-drawing', name: 'Recover the last unsaved drawing', callback: () => this.recoverDrawing() });
         this.addCommand({ id: 'insert-units', name: 'Insert units and uncertainty calculator', editorCallback: (editor: Editor) => editor.replaceSelection(UNITS_BLOCK) });
+        this.addCommand({ id: 'insert-calculator', name: 'Insert lab calculator…', editorCallback: (editor: Editor) => insertCalc(this.app, editor, this.uni) });
+        this.addCommand({ id: 'insert-optimizer', name: 'Insert optimisation (suggest the next experiments)', editorCallback: (editor: Editor) => editor.replaceSelection(calcBlock('optimize')) });
+        this.addCommand({ id: 'calc-custom', name: 'Insert calculator: my own formulas', editorCallback: (editor: Editor) => editor.replaceSelection(calcBlock('custom')) });
+        for (const c of [...CALCS.map((x) => ({ id: x.id, title: x.title })), { id: 'hte', title: 'HTE planner' }])
+            this.addCommand({ id: `calc-${c.id}`, name: `Insert calculator: ${c.title}`, editorCallback: (editor: Editor) => editor.replaceSelection(calcBlock(c.id)) });
+        this.addCommand({ id: 'selection-to-structure', name: 'Convert selected SMILES / name to structure', editorCallback: (editor: Editor) => this.selectionToStructure(editor) });
         this.addCommand({ id: 'sent-online', name: 'Show what was sent online', icon: 'globe', callback: () => new SentModal(this.app).open() });
         this.addCommand({ id: 'report-problem', name: 'Report a problem or suggestion', callback: () => openFeedback(this.uni) });
         if (this.settings.enableEln) {
@@ -697,7 +701,7 @@ ${masterFragments}
         });
         this.addCommand({
             id: 'bio-insert-protocol', name: 'Bio: insert interactive protocol checklist', 
-            editorCallback: (editor: Editor) => { editor.replaceSelection(`\`\`\`bio-eln\ntype: protocol\ntitle: Plasmid Miniprep\ndate: ${moment().format("YYYY-MM-DD")}\n\nsteps:\n  - text: "Pellet 1-5 mL bacterial overnight culture at 10,000 x g for 3 min."\n    done: false\n  - text: "Resuspend pelleted bacterial cells in 250 uL Buffer P1."\n    done: false\n  - text: "Add 250 uL Buffer P2 and mix thoroughly by inverting the tube 4-6 times."\n    done: false\n  - text: "Add 350 uL Buffer N3 and mix immediately and thoroughly by inverting."\n    done: false\n\`\`\`\n`); }
+            editorCallback: (editor: Editor) => { editor.replaceSelection(`\`\`\`bio-eln\ntype: protocol\ntitle: Plasmid Miniprep\ndate: ${isoDate()}\n\nsteps:\n  - text: "Pellet 1-5 mL bacterial overnight culture at 10,000 x g for 3 min."\n    done: false\n  - text: "Resuspend pelleted bacterial cells in 250 uL Buffer P1."\n    done: false\n  - text: "Add 250 uL Buffer P2 and mix thoroughly by inverting the tube 4-6 times."\n    done: false\n  - text: "Add 350 uL Buffer N3 and mix immediately and thoroughly by inverting."\n    done: false\n\`\`\`\n`); }
         });
         this.addCommand({
             id: 'bio-insert-oligo', name: 'Bio: insert oligo analyzer', 
@@ -831,6 +835,16 @@ ${masterFragments}
     updateHeaderButtons: () => void = () => {};
     private firstRun = false;
 
+    /** A selected SMILES or chemical name becomes a structure block. */
+    private async selectionToStructure(editor: Editor) {
+        const sel = editor.getSelection().trim();
+        if (!sel) { new Notice('Select a SMILES string or a chemical name first.'); return; }
+        let smi: string | null = looksLikeSmiles(sel) ? sel : null;
+        if (!smi && this.settings.onlineLookup) { new Notice('Looking up name…'); smi = await this.uni.resolveName(sel); }
+        if (!smi) { new Notice(`Could not resolve “${sel}”.`); return; }
+        editor.replaceSelection(`\`\`\`smiles\n${smi}\n\`\`\`\n`);
+    }
+
     /** Draw a structure for the open note; without one, the drawing gets a new note. */
     drawNew() { this.drawInto(this.app.workspace.getActiveViewOfType(MarkdownView)?.editor ?? null); }
 
@@ -885,7 +899,7 @@ ${masterFragments}
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
                     if (!view) { new LabPhotoModal(this.uni, 'photo').open(); return; }
                     takeStandardPhoto((buffer, ext) => { void (async () => {
-                        const link = await saveMediaFile(this.app, buffer, this.settings.mediaSavePath, `Photo_${moment().format("YYYYMMDD_HHmmss")}.${ext}`);
+                        const link = await saveMediaFile(this.app, buffer, this.settings.mediaSavePath, `Photo_${fileStamp()}.${ext}`);
                         view.editor.replaceSelection(`\n![[${link}]]\n`);
                     })(); });
                 });
@@ -896,7 +910,7 @@ ${masterFragments}
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
                     if (!view) { new LabPhotoModal(this.uni, 'tlc').open(); return; }
                     new TlcModal(this.app, (pngData, rfData) => { void (async () => {
-                        const link = await saveMediaFile(this.app, pngData, this.settings.mediaSavePath, `TLC_${moment().format("YYYYMMDD_HHmmss")}.png`);
+                        const link = await saveMediaFile(this.app, pngData, this.settings.mediaSavePath, `TLC_${fileStamp()}.png`);
                         let md = `\n![[${link}]]\n\n| Spot | $R_f$ |\n|---|---|\n`;
                         rfData.forEach((s, i) => md += `| ${i+1} | **${s.rf.toFixed(2)}** |\n`);
                         view.editor.replaceSelection(md);
@@ -974,15 +988,16 @@ ${masterFragments}
     activateCharacterizationDashboard() { void this.openLab('analytics'); }
 
     async loadSettings() { 
-        const saved = await this.loadData(); this.firstRun = !saved;
+        const saved = await this.loadData() as Partial<ChemEditSettings> | null; this.firstRun = !saved;
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? { simpleMode: true, elnSimple: true }); 
         this.settings.labFolders = { ...(this.settings.labFolders ?? {}) };
-        if (migrateOldDashboardSettings(this.settings as any)) await this.saveSettings();
-        if ((this.settings as any).useAcsSettings !== undefined) {
-            if ((this.settings as any).useAcsSettings && this.settings.drawingStyle === 'default') {
+        if (migrateOldDashboardSettings(this.settings as unknown as Record<string, unknown>)) await this.saveSettings();
+        const old = this.settings as ChemEditSettings & { useAcsSettings?: boolean };
+        if (old.useAcsSettings !== undefined) {
+            if (old.useAcsSettings && this.settings.drawingStyle === 'default') {
                 this.settings.drawingStyle = 'acs1996';
             }
-            delete (this.settings as any).useAcsSettings;
+            delete old.useAcsSettings;
             await this.saveSettings();
         }
     }

@@ -24,7 +24,7 @@ class ChemInlineWidget extends WidgetType {
     toDOM() {
         const wrapper = createSpan(); 
         wrapper.className = "chem-inline-widget"; 
-        wrapper.setCssStyles({ display: "inline-block", verticalAlign: "middle", cursor: "pointer", margin: "0 4px" }); 
+        wrapper.addClass("ce-k-wrapper8"); 
         wrapper.setText(`⏳`);
 
         // THROTTLING OPTIMIZATION:

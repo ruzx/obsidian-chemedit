@@ -15,9 +15,9 @@ export class ChemFileView extends TextFileView {
     getIcon() { return "hexagon"; } 
     getViewData() { return this.data; }
     
-    async setViewData(data: string, clear: boolean) {
+    setViewData(data: string, clear: boolean) {
         this.data = data; const container = this.contentEl; container.empty();
-        const wrapper = container.createDiv(); wrapper.setCssStyles({ display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%", cursor: "pointer" }); wrapper.title = "Double-click to edit"; setHtml(wrapper, `<div class="color-text-muted">Loading preview...</div>`);
+        const wrapper = container.createDiv(); wrapper.addClass("ce-k-wrapper4"); wrapper.title = "Double-click to edit"; setHtml(wrapper, `<div class="color-text-muted">Loading preview...</div>`);
         const ext = this.file?.extension.toLowerCase() ?? '';
         // formats that Ketcher can also write are saved as what they are (before, a .ket file was saved as MOL)
         const format = ['cdxml', 'ket', 'rxn', 'sdf', 'inchi', 'smarts', 'fasta', 'sequence', 'idt', 'helm'].includes(ext) ? ext : 'mol';
@@ -33,7 +33,7 @@ export class ChemFileView extends TextFileView {
             new KetcherModal(this.plugin, this.data, format, (newData, isFile, newFormat) => { void (async () => {
                 if (isFile) { new Notice(`Saved as new file: ${newData}`); return; }
                 if (this.file && (newFormat || format) !== ext) { if (!(await saveStructureFile(this.plugin, this.file, newData, newFormat || format))) return; }
-                this.data = newData; this.requestSave(); void this.setViewData(newData, false); 
+                this.data = newData; this.requestSave(); this.setViewData(newData, false); 
             })(); }).open();
         };
     }

@@ -1,6 +1,7 @@
 // NmrMol.ts - minimal molecular graph for NMR prediction (rings, aromaticity, topological symmetry).
 // Built from an OpenChemLib molecule; explicit H atoms are folded into their heavy atom.
 // Perception code ported from ChemEdit Mobile / ChemSpec (same author, MIT).
+import type { Ocl, OclMolecule } from './ChemDataEngine';
 
 export interface MAtom { el: string; charge: number; h: number; arom: boolean; x: number; y: number; ring: boolean; id: number }
 export interface MBond { a: number; b: number; order: number; arom: boolean; ring: boolean }
@@ -17,7 +18,7 @@ export function bondBetween(m: Mol, a: number, b: number) { const e = m.adj[a].f
  * OpenChemLib Molecule -> Mol. `MAtom.id` is the OCL atom index, so it can be matched
  * to the `<circle id="...:Atom:i">` markers in OCL's SVG output.
  */
-export function molFromOCL(OCL: any, oclMol: any): Mol {
+export function molFromOCL(OCL: Ocl, oclMol: OclMolecule): Mol {
   oclMol.ensureHelperArrays(OCL.Molecule.cHelperRings);
   const nAll = oclMol.getAllAtoms();
   const idx = new Map<number, number>();

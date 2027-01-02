@@ -1,7 +1,8 @@
 // ChemRenderer.ts
 import { markFrame } from './universal/plugin/frame';
-import React from 'react';
-import ReactDOM from 'react-dom';
+import { createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import type { Ketcher } from 'ketcher-core';
 import SmilesDrawer from 'smiles-drawer';
 import KetcherReact from './KetcherLazy';
 import type ChemEditPlugin from './main';
@@ -13,7 +14,7 @@ import { parseEmbedSize } from './universal/attach/inbox';
 import { kind3D, fileModels, type FileModels } from './universal/chem/coords3d';
 import { look3D, parseEmbedWords } from './universal/plugin/show3d';
 import { Model3DView } from './universal/plugin/view3d';
-import { EXTS_3D, inkOfNote, drawingClass, readableTheme, namespaceSvgIds, createErrorCard, createRoot, extractDataFromSvg, getKetcherStyleSettings, parseSvg, setHtml, setSvg, uniqueIds, makeSvgThemeAware, getMarkdownViewForPath, sameBlock } from './utils';
+import { EXTS_3D, inkOfNote, drawingClass, readableTheme, namespaceSvgIds, createErrorCard, createRoot, svgTextOf, extractDataFromSvg, getKetcherStyleSettings, parseSvg, setHtml, setSvg, uniqueIds, makeSvgThemeAware, getMarkdownViewForPath, sameBlock } from './utils';
 import { MarkdownRenderChild, MarkdownView, TFile, Notice, type MarkdownPostProcessorContext } from 'obsidian';
 
 // ============================================================================
@@ -59,19 +60,19 @@ function fitEmbed(card: HTMLElement, w?: number, h?: number) {
     if (!svg.getAttribute('viewBox')) { const sw = parseFloat(svg.getAttribute('width') ?? ''), sh = parseFloat(svg.getAttribute('height') ?? ''); if (sw && sh) svg.setAttribute('viewBox', `0 0 ${sw} ${sh}`); }
     svg.removeAttribute('width'); svg.removeAttribute('height');
     card.addClass('chem-embed-sized');
-    card.setCssStyles({ boxSizing: 'border-box', maxWidth: '100%', width: w ? `${w}px` : 'fit-content', ...(h ? { height: `${h}px` } : {}) });
-    svg.setCssStyles({ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '100%', width: w ? '100%' : 'auto', height: h ? '100%' : 'auto' });
+    card.addClass("ce-k-card2"); card.setCssStyles({ width: w ? `${w}px` : 'fit-content', ...(h ? { height: `${h}px` } : {}) });
+    svg.addClass("ce-k-svg"); svg.setCssStyles({ width: w ? '100%' : 'auto', height: h ? '100%' : 'auto' });
 }
 
 export class ChemRenderer {
     plugin: ChemEditPlugin;
     
     hiddenKetcherContainer: HTMLDivElement;
-    headlessKetcher: any = null;
-    headlessRoot: any = null; 
+    headlessKetcher: Ketcher | null = null;
+    headlessRoot: Root | null = null; 
     isProcessingHeadless = false;
     headlessQueue: { data: string, format: string, isInline: boolean, resolve: (el: HTMLElement | null) => void, w?: number, h?: number }[] = [];
-    headlessTimeout: any = null;
+    headlessTimeout: number | null = null;
 
     // Cache stores detached DOM templates. Callers always receive a deep clone, which
     // prevents the "teleportation" bug where appending an existing node moves it from its old location.
@@ -84,8 +85,8 @@ export class ChemRenderer {
         this.plugin = plugin;
         this.hiddenKetcherContainer = createDiv();
         this.hiddenKetcherContainer.className = 'chemedit-headless-ketcher';
-        (this.hiddenKetcherContainer).setCssStyles({ position: 'absolute', top: '-10000px', left: '-10000px', width: '800px', height: '600px', opacity: '0', pointerEvents: 'none', zIndex: '-1' });
-        document.body.appendChild(this.hiddenKetcherContainer);
+        this.hiddenKetcherContainer.addClass("ce-k-hidden-ketcher-container");
+        activeDocument.body.appendChild(this.hiddenKetcherContainer);
         
         // Clear cache if theme changes so SVGs redraw with correct colors
         this.plugin.registerEvent(this.plugin.app.workspace.on('css-change', () => {
@@ -105,8 +106,7 @@ export class ChemRenderer {
     destroyHeadlessKetcher() {
         this.isProcessingHeadless = false;
         if (this.hiddenKetcherContainer) {
-            if (this.headlessRoot) { this.headlessRoot.unmount(); this.headlessRoot = null; } 
-            else { ReactDOM.unmountComponentAtNode(this.hiddenKetcherContainer); }
+            if (this.headlessRoot) { this.headlessRoot.unmount(); this.headlessRoot = null; }
             this.headlessKetcher = null;
         }
     }
@@ -115,7 +115,7 @@ export class ChemRenderer {
     sleepHeadlessKetcher() {
         if (this.headlessKetcher) {
             try {
-                this.headlessKetcher.setMolecule(""); // Wipe internal Ketcher memory
+                void this.headlessKetcher.setMolecule(""); // Wipe internal Ketcher memory
             } catch  { /* not needed here */ }
         }
     }
@@ -127,20 +127,20 @@ export class ChemRenderer {
             if (this.headlessKetcher) return;
             for (const t of this.headlessQueue.splice(0)) { try { t.resolve(drawOwn(this.plugin, parseAny(t.data, t.format as never), t.isInline ? t.h : undefined)); } catch { t.resolve(createErrorCard('Ketcher did not start')); } }
         }, 25000);
-        const element = React.createElement(KetcherReact, {
+        const element = createElement(KetcherReact, {
             data: "", 
-            onInit: async (ketcher: any) => { 
+            onInit: (ketcher) => { 
                 this.headlessKetcher = ketcher; 
                 const styleSettings = getKetcherStyleSettings(this.plugin.settings.drawingStyle);
                 if (Object.keys(styleSettings).length > 0) { 
-                    try { await ketcher.setSettings(styleSettings); } catch  { /* older Ketcher builds */ } 
+                    try { ketcher.setSettings(styleSettings); } catch  { /* older Ketcher builds */ } 
                 } 
                 window.setTimeout(() => void this.processHeadlessQueue(), 500); 
             }, 
             onChange: () => {}
         });
-        if (createRoot) { this.headlessRoot = createRoot(this.hiddenKetcherContainer); this.headlessRoot.render(element); } 
-        else { ReactDOM.render(element, this.hiddenKetcherContainer); }
+        this.headlessRoot = createRoot(this.hiddenKetcherContainer);
+        this.headlessRoot.render(element);
     }
 
     rebootHeadlessKetcher() { 
@@ -207,7 +207,7 @@ export class ChemRenderer {
             }
 
             // --- DEFAULT LOGIC: GENERATE SVG VIA KETCHER ---
-            let img;
+            let img: unknown;
             try { 
                 img = await this.headlessKetcher.generateImage(renderData, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...this.indigoOpts() }); 
             } catch  { 
@@ -216,18 +216,7 @@ export class ChemRenderer {
                 img = await this.headlessKetcher.generateImage(ket, { outputFormat: 'svg', backgroundColor: '1, 1, 1', ...this.indigoOpts() }); 
             }
             
-            let svgText = "";
-            if (typeof img === 'string') {
-                if (img.startsWith('data:image/svg+xml;base64,')) { svgText = atob(img.split(',')[1]); } 
-                else if (img.startsWith('data:image/svg+xml;utf8,')) { svgText = decodeURIComponent(img.split(',')[1]); } 
-                else { svgText = img; }
-            } else if (img instanceof Blob) { 
-                svgText = await img.text(); 
-            } else if (img && typeof img.text === 'function') {
-                svgText = await img.text();
-            } else if (img && img.data) {
-                svgText = img.data;
-            }
+            const svgText = await svgTextOf(img);
 
             if (svgText && svgText.includes('<svg')) {
                 const svgEl = parseSvg(namespaceSvgIds(svgText));
@@ -255,8 +244,8 @@ export class ChemRenderer {
                     let nw = vb.width * k, nh = vb.height * k;
                     if (isFit) { const f = Math.min(1, w / nw, h / nh); nw *= f; nh *= f; }
                     svgEl.setAttribute('width', String(nw)); svgEl.setAttribute('height', String(nh));
-                    svgEl.setCssStyles({ maxWidth: '100%', height: 'auto' });
-                } else { svgEl.setCssStyles({ maxWidth: '100%' }); }
+                    svgEl.addClass("ce-k-svg-el");
+                } else { svgEl.addClass("ce-k-svg-el2"); }
                 svgEl.addClass('chemedit-acs-svg');
 
                 const container = createDiv();
@@ -295,7 +284,7 @@ export class ChemRenderer {
         return { line: k(j.lineWidth, acs.lineWidth), bold: k(j.boldWidth, acs.boldWidth), hash: k(j.hashSpacing, acs.hashSpacing), label: k(j.labelSize, acs.labelSize), spacing: j.bondSpacing };
     }
     /** Indigo render options in px: 24 px bond; for ACS a 1 px line, 15 px label and 10 px sub-label. */
-    private indigoOpts(): any {
+    private indigoOpts(): Record<string, string | number> {
         const f = this.styleFactors(), n = (v: number) => +v.toFixed(2);
         return {
             'bond-length': 23.2, 'bond-length-unit': 'px',
@@ -308,7 +297,7 @@ export class ChemRenderer {
     }
 
     /** smiles-drawer options at ACS scale. `mult` is the user size multiplier (1 = ACS). */
-    private acsSmilesOptions(mult: number): any {
+    private acsSmilesOptions(mult: number) {
         const bl = ChemRenderer.ACS_BOND_PX;
         const f = this.styleFactors();
         return {
@@ -328,13 +317,13 @@ export class ChemRenderer {
 
     /** Natural size, centred, only scaled down when too wide (or when a fit-box is requested). */
     private applyNaturalSizing(svg: SVGElement, fitW?: number, fitH?: number) {
-        const vb = (svg as any).viewBox?.baseVal;
-        const nw = vb && vb.width ? vb.width : parseFloat(svg.style.width) || 0;
-        const nh = vb && vb.height ? vb.height : parseFloat(svg.style.height) || 0;
+        const [, , vw, vh] = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+        const nw = vw ? vw : parseFloat(svg.style.width) || 0;
+        const nh = vh ? vh : parseFloat(svg.style.height) || 0;
         let scale = 1;
         if (fitW && fitH && nw && nh) scale = Math.min(1, fitW / nw, fitH / nh);
-        svg.setCssStyles({ width: `${nw * scale}px`, height: 'auto', maxWidth: '100%' });
-        if (nw && nh) { svg.setAttribute('width', String(nw * scale)); svg.setAttribute('height', String(nh * scale)); svg.setCssStyles({ height: 'auto' }); }
+        svg.addClass("ce-k-svg2"); svg.setCssStyles({ width: `${nw * scale}px` });
+        if (nw && nh) { svg.setAttribute('width', String(nw * scale)); svg.setAttribute('height', String(nh * scale)); svg.addClass("ce-k-svg3"); }
         svg.addClass('chemedit-acs-svg');
     }
 
@@ -354,7 +343,7 @@ export class ChemRenderer {
         try {
             if (cleanData.includes('>')) {
                 // Reaction SMILES -> ReactionDrawer always renders into an <svg>
-                const reaction = await new Promise<any>((resolve, reject) => Smi.parseReaction(cleanData, resolve, reject));
+                const reaction = await new Promise<unknown>((resolve, reject) => Smi.parseReaction(cleanData, resolve, reject));
                 const svg = createSvg('svg');
                 const rxnDrawer = new Smi.ReactionDrawer({ scale: 1, fontSize: mo.fontSizeLarge * 0.8 * 4 / 3 }, mo);
                 const drawn = rxnDrawer.draw(reaction, svg, theme) || svg;
@@ -363,7 +352,7 @@ export class ChemRenderer {
                 container.appendChild(drawn);
                 container.addClass('is-reaction');
             } else {
-                const tree = await new Promise<any>((resolve, reject) => Smi.parse(cleanData, resolve, reject));
+                const tree = await new Promise<unknown>((resolve, reject) => Smi.parse(cleanData, resolve, reject));
                 if (this.plugin.settings.useSvgSmiles) {
                     const svg = createSvg('svg');
                     const drawer = new Smi.SvgDrawer(mo);
@@ -377,7 +366,7 @@ export class ChemRenderer {
                     const drawer = new Smi.Drawer({ ...mo, width: 500, height: 500, bondLength: mo.bondLength * 2, fontSizeLarge: mo.fontSizeLarge * 2, fontSizeSmall: mo.fontSizeSmall * 2, bondThickness: mo.bondThickness * 2, bondSpacing: mo.bondSpacing * 2, padding: mo.padding * 2 });
                     canvas.width = 500; canvas.height = 500;
                     drawer.draw(tree, canvas, theme, false);
-                    canvas.setCssStyles({ width: '250px', height: '250px', maxWidth: '100%' });
+                    canvas.addClass("ce-k-canvas");
                 }
             }
         } catch (e) {
@@ -431,9 +420,9 @@ export class ChemRenderer {
     // CODEBLOCK & INLINE PROCESSORS
     // ========================================================================
     
-    renderSmilesBlock(smiles: string, el: HTMLElement, ctx: any, isGridItem: boolean, w: number, h: number) {
-        const wrapper = createDiv(); wrapper.setCssStyles({ cursor: "pointer" }); wrapper.title = "Double-click to edit structure"; wrapper.setCssStyles({ display: isGridItem ? "flex" : "inline-block", alignItems: "center", justifyContent: "center" });
-        if (isGridItem) { wrapper.setCssStyles({ padding: "10px", backgroundColor: "var(--background-primary)", border: "1px solid var(--background-modifier-border)", borderRadius: "8px" }); }
+    renderSmilesBlock(smiles: string, el: HTMLElement, ctx: MarkdownPostProcessorContext, isGridItem: boolean, w: number, h: number) {
+        const wrapper = createDiv(); wrapper.addClass("ce-k-wrapper5"); wrapper.title = "Double-click to edit structure"; wrapper.addClass("ce-k-wrapper6"); wrapper.setCssStyles({ display: isGridItem ? "flex" : "inline-block" });
+        if (isGridItem) { wrapper.addClass("ce-k-wrapper7"); }
         el.appendChild(wrapper);
 
         window.requestAnimationFrame(() => { void (async () => {
@@ -462,8 +451,8 @@ export class ChemRenderer {
         const beforeText = fullText.substring(0, startIndex); const afterText = fullText.substring(endIndex);
         const parent = textNode.parentNode; if (!parent) return;
 
-        const wrapper = createSpan(); wrapper.className = "chem-inline-wrapper"; wrapper.setCssStyles({ display: "inline-block", verticalAlign: "middle", cursor: "pointer", margin: "0 4px" }); wrapper.title = "Double-click to edit"; setHtml(wrapper, `<small class="color-text-muted">⏳</small>`);
-        parent.insertBefore(document.createTextNode(beforeText), textNode); parent.insertBefore(wrapper, textNode); parent.insertBefore(document.createTextNode(afterText), textNode); parent.removeChild(textNode);
+        const wrapper = createSpan(); wrapper.className = "chem-inline-wrapper"; wrapper.addClass("ce-k-wrapper8"); wrapper.title = "Double-click to edit"; setHtml(wrapper, `<small class="color-text-muted">⏳</small>`);
+        parent.insertBefore(activeDocument.createTextNode(beforeText), textNode); parent.insertBefore(wrapper, textNode); parent.insertBefore(activeDocument.createTextNode(afterText), textNode); parent.removeChild(textNode);
 
         if (type === 'smiles') {
             window.requestAnimationFrame(() => { void (async () => {
@@ -500,7 +489,7 @@ export class ChemRenderer {
                     new KetcherModal(this.plugin, openData, openFormat, (newData, isFile, newFormat) => { void (async () => {
                         if (isFile) { new Notice(`Saved as new file: ${newData}. Please manually update the link in your document.`); return; }
                         if (!(await saveStructureFile(this.plugin, file, newData, newFormat || format))) return; wrapper.setText(`⏳`);
-                        if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } wrapper.appendChild(svgContainer); } 
+                        if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.addClass("ce-k-svg-node"); } wrapper.appendChild(svgContainer); } 
                         else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, true); if (updatedEl) { wrapper.empty(); wrapper.appendChild(updatedEl); } }
                     })(); }).open();
                 })(); });
@@ -508,8 +497,8 @@ export class ChemRenderer {
         }
     }
 
-    async processFileCodeblock(source: string, el: HTMLElement, ctx: any, defaultFormat: string) {
-        const wrapper = createDiv(); wrapper.setCssStyles({ cursor: "pointer", border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", display: "block", margin: "10px 0", backgroundColor: "var(--background-primary)" }); wrapper.addClass('chemedit-filedrawing', drawingClass(this.plugin.settings.drawingPosition)); setHtml(wrapper, `<span class="color-text-muted">Loading preview...</span>`); el.appendChild(wrapper); markFrame(wrapper, this.plugin.settings.drawingPosition !== 'center');
+    async processFileCodeblock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext, defaultFormat: string) {
+        const wrapper = createDiv(); wrapper.addClass("ce-k-wrapper9"); wrapper.addClass('chemedit-filedrawing', drawingClass(this.plugin.settings.drawingPosition)); setHtml(wrapper, `<span class="color-text-muted">Loading preview...</span>`); el.appendChild(wrapper); markFrame(wrapper, this.plugin.settings.drawingPosition !== 'center');
         const rawData = source.trim(); const bracketMatch = rawData.match(/\[\[(.*?)\]\]/); let filenameToSearch = "";
         if (bracketMatch && bracketMatch[1]) filenameToSearch = bracketMatch[1]; else { const hasExt = this.plugin.getSupportedExts().some(ext => rawData.toLowerCase().endsWith(`.${ext}`)); if (hasExt) filenameToSearch = rawData; }
 
@@ -519,7 +508,7 @@ export class ChemRenderer {
                 const format = file.extension.toLowerCase(); const fileData = await this.plugin.readStructureFile(file);
                 if (format === 'svg') {
                     const extracted = extractDataFromSvg(fileData);
-                    if (extracted) { wrapper.title = `Double-click to edit ${file.name}`; wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(fileData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } wrapper.appendChild(svgContainer);
+                    if (extracted) { wrapper.title = `Double-click to edit ${file.name}`; wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(fileData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.addClass("ce-k-svg-node"); } wrapper.appendChild(svgContainer);
                     } else { setHtml(wrapper, `<span class="color-red">Not a Ketcher SVG</span>`); return;  }
                 } else { wrapper.title = `Double-click to edit ${file.name}`; const previewEl = await this.renderMoleculeToPreview(fileData, format, false); wrapper.empty();  if (previewEl) wrapper.appendChild(previewEl); else wrapper.appendChild(createErrorCard(`Invalid format in ${file.name}`)); }
 
@@ -529,7 +518,7 @@ export class ChemRenderer {
                     new KetcherModal(this.plugin, openData, openFormat, (newData, isFile, newFormat) => { void (async () => {
                         if (isFile) { new Notice(`Saved as new file: ${newData}. Please update the link.`); return; }
                         if (!(await saveStructureFile(this.plugin, file, newData, newFormat || format))) return; setHtml(wrapper, `<span class="color-text-muted">Updating...</span>`);
-                        if ((newFormat || format) === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } wrapper.appendChild(svgContainer);
+                        if ((newFormat || format) === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.addClass("ce-k-svg-node"); } wrapper.appendChild(svgContainer);
                         } else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false); if (updatedEl) { wrapper.empty(); wrapper.appendChild(updatedEl); } }
                     })(); }).open();
                 })(); }); return;
@@ -590,16 +579,16 @@ export class ChemRenderer {
         const attr = (n: string) => parseInt(embed.getAttribute(n) ?? '', 10) || undefined;
         const alt = parseEmbedSize(embed.getAttribute('alt')), size = { w: attr('width') ?? alt.width, h: attr('height') ?? alt.height };
         const fit = (el: HTMLElement) => fitEmbed(el, size.w, size.h);
-        const wrapper = createDiv();  wrapper.className = "chem-native-embed-wrapper"; wrapper.setCssStyles({ cursor: "pointer", display: "flex", justifyContent: this.plugin.settings.drawingPosition === 'center' ? "center" : "flex-start", margin: "10px 0" }); wrapper.title = `Double-click to edit ${file.name}`;
-        const loadingDiv = createDiv(); loadingDiv.className = "color-text-muted"; loadingDiv.setCssStyles({ padding: "15px", border: "1px solid var(--background-modifier-border)", borderRadius: "8px" }); loadingDiv.setText(`⏳ Loading ${file.extension.toUpperCase()}...`); wrapper.appendChild(loadingDiv);
+        const wrapper = createDiv();  wrapper.className = "chem-native-embed-wrapper"; wrapper.addClass("ce-k-wrapper10"); wrapper.setCssStyles({ justifyContent: this.plugin.settings.drawingPosition === 'center' ? "center" : "flex-start" }); wrapper.title = `Double-click to edit ${file.name}`;
+        const loadingDiv = createDiv(); loadingDiv.className = "color-text-muted"; loadingDiv.addClass("ce-k-loading-div"); loadingDiv.setText(`⏳ Loading ${file.extension.toUpperCase()}...`); wrapper.appendChild(loadingDiv);
         embed.empty(); embed.appendChild(wrapper);
         const observer = new MutationObserver(() => { if (!embed.contains(wrapper)) { embed.empty(); embed.appendChild(wrapper); } }); observer.observe(embed, { childList: true });
 
         const flat = () => { window.requestAnimationFrame(() => { void (async () => {
             let previewEl: HTMLElement | null = null;
-            if (format === 'svg') { previewEl = createDiv(); setSvg(previewEl, namespaceSvgIds(fileData)); const svgNode = previewEl.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } } 
+            if (format === 'svg') { previewEl = createDiv(); setSvg(previewEl, namespaceSvgIds(fileData)); const svgNode = previewEl.querySelector('svg'); if (svgNode) { svgNode.addClass("ce-k-svg-node"); } } 
             else { previewEl = await this.renderMoleculeToPreview(fileData, format, false);  }
-            if (previewEl) { wrapper.empty(); previewEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(previewEl); wrapper.appendChild(previewEl); } 
+            if (previewEl) { wrapper.empty(); previewEl.addClass("ce-k-preview-el"); fit(previewEl); wrapper.appendChild(previewEl); } 
             else { wrapper.empty(); wrapper.appendChild(createErrorCard(`Failed to render ${file.name}`)); }
         })(); }); };
         if (format === 'svg' || !this.embed3D(embed, wrapper, file, fileData, size, flat, ctx)) flat();
@@ -610,8 +599,8 @@ export class ChemRenderer {
             new KetcherModal(this.plugin, openData, openFormat, (newData, isFile, newFormat) => { void (async () => {
                 if (isFile) { new Notice(`Saved as new file: ${newData}. Please manually update the link in your document.`); return; }
                 if (!(await saveStructureFile(this.plugin, file, newData, newFormat || format))) return; setHtml(wrapper, `<div class="color-text-muted" style="padding:15px; border:1px solid var(--background-modifier-border); border-radius:8px;">⏳ Updating...</div>`);
-                if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.setCssStyles({ width: '100%', height: '100%' }); } svgContainer.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(svgContainer); wrapper.appendChild(svgContainer); } 
-                else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false); if (updatedEl) {  wrapper.empty(); updatedEl.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", padding: "10px", backgroundColor: "var(--background-primary)" }); fit(updatedEl); wrapper.appendChild(updatedEl); } }
+                if (format === 'svg') { wrapper.empty(); const svgContainer = createDiv(); setSvg(svgContainer, namespaceSvgIds(newData)); const svgNode = svgContainer.querySelector('svg'); if (svgNode) { svgNode.addClass("ce-k-svg-node"); } svgContainer.addClass("ce-k-preview-el"); fit(svgContainer); wrapper.appendChild(svgContainer); } 
+                else { const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false); if (updatedEl) {  wrapper.empty(); updatedEl.addClass("ce-k-preview-el"); fit(updatedEl); wrapper.appendChild(updatedEl); } }
             })(); }).open();
         })(); });
     }

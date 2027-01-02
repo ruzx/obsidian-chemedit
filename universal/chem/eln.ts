@@ -4,6 +4,7 @@ import { parseAny } from "./index";
 import { analyse } from "./analysis";
 import { computeProperties } from "./props";
 import { str } from "./util";
+import { RANK_ORDER, solventsIn, type SolventInfo } from "./solvents";
 
 export type Role = "reactant" | "reagent" | "catalyst" | "solvent";
 
@@ -175,4 +176,65 @@ export function characterizationTemplate(smiles: string): string {
       `**m.p.** °C`,
     ].filter(Boolean).map((l) => "- " + l).join("\n");
   } catch { return ""; }
+}
+
+// ------------------------------------------------------------------ cost and solvents
+
+export interface CostLine { name: string; cost: number }
+export interface CostOut {
+  /** cost of the reagents and solvents of this experiment */
+  total: number | null;
+  /** cost per gram of isolated product */
+  perGram: number | null;
+  currency: string;
+  lines: CostLine[];
+  /** compounds with an amount but no price */
+  missing: string[];
+}
+
+/**
+ * What the experiment cost, from the prices written on the compounds.
+ * `price` is money per gram; `price_ml` is money per millilitre (for solvents bought by volume).
+ * Nothing is guessed: a compound without a price is named under `missing`.
+ */
+export function costs(d: ElnData, calc: ElnCalc): CostOut {
+  const currency = str(d.currency ?? "");
+  const lines: CostLine[] = [];
+  const missing: string[] = [];
+  for (const r of calc.rows) {
+    const s = r.src;
+    const perG = num(s.price), perMl = num(s.price_ml);
+    const name = str(s.name) || str(s.smiles) || "(no name)";
+    let c: number | null = null;
+    if (perMl !== null && r.volume !== null) c = r.volume * perMl;
+    else if (perG !== null && r.mass !== null) c = (r.mass / 1000) * perG;
+    if (c === null) { if (r.mass !== null || r.volume !== null) missing.push(name); continue; }
+    lines.push({ name, cost: c });
+  }
+  const total = lines.length ? lines.reduce((a, b) => a + b.cost, 0) : null;
+  const iso = calc.products[0]?.isoMass;
+  return { total, perGram: total !== null && iso ? total / (iso / 1000) : null, currency, lines, missing };
+}
+
+/** The solvents of the experiment, with their place in the CHEM21 guide. */
+export function solventsOf(d: ElnData): Array<{ written: string; info: SolventInfo | null }> {
+  const out: Array<{ written: string; info: SolventInfo | null }> = [];
+  const seen = new Set<string>();
+  const push = (text: string) => {
+    for (const s of solventsIn(text)) {
+      const k = (s.info?.name ?? s.written).toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k); out.push(s);
+    }
+  };
+  for (const c of d.reactants ?? []) if ((c.role ?? "") === "solvent") push(str(c.name) || str(c.smiles));
+  push(str(d.solvent));
+  return out;
+}
+
+/** The worst solvent in the experiment, which is the one worth replacing. */
+export function worstSolvent(d: ElnData): SolventInfo | null {
+  let worst: SolventInfo | null = null;
+  for (const s of solventsOf(d)) if (s.info && (!worst || RANK_ORDER[s.info.rank] > RANK_ORDER[worst.rank])) worst = s.info;
+  return worst;
 }

@@ -4,11 +4,16 @@ import type { App, TFile, View } from "obsidian";
 export interface CanvasNode {
   x: number; y: number; width: number; height: number;
   text?: string; file?: unknown; nodeEl?: HTMLElement;
+  contentEl?: HTMLElement; contentBlockerEl?: HTMLElement; isEditing?: boolean; canvas?: CanvasApi;
+  getData?: () => Record<string, unknown>;
+  setData?: (data: Record<string, unknown>) => void;
+  setText?: (text: string) => void;
   moveAndResize?: (r: { x: number; y: number; width: number; height: number }) => void;
   render?: () => void;
 }
 export interface CanvasApi {
   selection: Set<CanvasNode>; x?: number; y?: number; zoom?: number;
+  nodes?: Map<string, CanvasNode>; canvasEl?: HTMLElement; readonly?: boolean; isHoldingSpace?: boolean;
   createTextNode(o: { pos: { x: number; y: number }; size: { width: number; height: number }; text: string; save?: boolean }): unknown;
   createFileNode(o: { file: TFile; pos: { x: number; y: number }; size: { width: number; height: number }; save?: boolean }): unknown;
   removeNode(n: CanvasNode): void;

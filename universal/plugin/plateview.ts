@@ -6,7 +6,7 @@
 
 import { Notice, setIcon } from "obsidian";
 import type ChemEditPlugin from "./main";
-import { HteData, HFactor, HLevel, HRun, lvl, recipe, Line } from "../chem/hte";
+import { HteData, HFactor, HRun, lvl, recipe } from "../chem/hte";
 import { mwOf, fmtNum } from "./calcview";
 import { str, num } from "../chem/util";
 
@@ -164,7 +164,7 @@ export class PlateView {
         const td = tr.createEl("td", { cls: "ce-pl-well" });
         const y = run?.yield;
         if (run?.skip) td.addClass("is-skip");
-        if (typeof y === "number") { td.style.background = heat(y); td.addClass("is-filled"); }
+        if (typeof y === "number") { td.setCssStyles({ background: heat(y) }); td.addClass("is-filled"); }
         const inp = td.createEl("input", { type: "number", cls: "ce-pl-yield", value: typeof y === "number" ? String(y) : "", attr: { placeholder: "%", step: "0.1", "aria-label": `${rl.name} / ${cl.name}` } });
         inp.onchange = () => { if (!run) return; const v = parseFloat(inp.value); run.yield = isFinite(v) ? v : null; this.save(); this.redraw(); };
       });

@@ -1,9 +1,13 @@
 // MatrixEln.ts
 import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { errMsg } from './universal/chem/util';
+import { type MatrixData } from './elntypes';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class MatrixCalculator {
-    static calculate(data: any) {
+    static calculate(data: MatrixData): MatrixData {
         if (!data.variables) data.variables = {};
         if (!data.fixed_components) data.fixed_components = [];
 
@@ -13,12 +17,12 @@ export class MatrixCalculator {
 
         // Generate Cartesian Product (Reaction Array)
         const varKeys = Object.keys(data.variables);
-        const combinations: any[] = [];
+        const combinations: MatrixData['matrix'] = [];
         
-        const helper = (idx: number, currentObj: any) => {
+        const helper = (idx: number, currentObj: MatrixData['matrix'][number]) => {
             if (idx === varKeys.length) { combinations.push({ ...currentObj }); return; }
             const key = varKeys[idx];
-            data.variables[key].forEach((item: any) => {
+            data.variables[key].forEach((item) => {
                 currentObj[key] = item;
                 helper(idx + 1, currentObj);
             });
@@ -33,14 +37,14 @@ export class MatrixCalculator {
         data.total_master_vol_ul = data.calc_reactions * volPerVialUl;
 
         // Calculate Master Mix
-        data.fixed_components.forEach((c: any) => {
+        data.fixed_components.forEach((c) => {
             c.eq = c.eq || 1;
             c.total_mmol = scaleMmol * c.eq * data.calc_reactions;
             if (c.mw) c.total_mass_mg = c.total_mmol * c.mw;
         });
 
         if (!data.yields) {
-            data.yields = new Array(data.total_reactions).fill(null);
+            data.yields = new Array<number | null>(data.total_reactions).fill(null);
         }
 
         return data;
@@ -48,22 +52,22 @@ export class MatrixCalculator {
 }
 
 export class MatrixElnRenderer {
-    plugin: any;
-    constructor(plugin: any) { this.plugin = plugin; }
+    plugin: ChemEditPlugin;
+    constructor(plugin: ChemEditPlugin) { this.plugin = plugin; }
 
-    async renderBlock(source: string, el: HTMLElement, ctx: any) {
+    async renderBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
         
         const wrapper = el.createDiv();
         const themeColor = "#6366f1"; 
         const bdColor = "var(--background-modifier-border)";
         const bgSec = "var(--background-secondary)"; // <-- FIXED: Added missing variable
 
-        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.addClass("ce-k-wrapper"); 
         wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
-        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "24px", boxShadow: "0 4px 12px rgba(99, 102, 241, 0.05)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
+        wrapper.addClass("ce-k-wrapper11");
 
         try {
-            let data = parseYaml(source);
+            let data = parseYaml(source) as MatrixData;
             if (!data) throw new Error("Empty YAML Data.");
             data = MatrixCalculator.calculate(data);
 
@@ -80,7 +84,7 @@ export class MatrixElnRenderer {
                 </div>
             </div>`;
 
-            const formatNum = (num: any, decimals: number = 2) => {
+            const formatNum = (num: unknown, decimals: number = 2) => {
                 const n = Number(num);
                 if (isNaN(n) || n === 0) return '-';
                 return (n % 1 === 0) ? n.toString() : n.toFixed(decimals);
@@ -125,7 +129,7 @@ export class MatrixElnRenderer {
                     <th style="padding: 8px;">Fixed Component</th><th style="padding: 8px;">MW</th><th style="padding: 8px;">Equiv</th><th style="padding: 8px; color:${themeColor};">Mass to Weigh (mg)</th>
                 </tr>`;
             if (data.fixed_components) {
-                data.fixed_components.forEach((c: any) => {
+                data.fixed_components.forEach((c) => {
                     html += `<tr style="border-bottom: 1px solid var(--background-modifier-border-hover);">
                         <td style="padding: 8px; font-weight:600;">${c.name}</td>
                         <td style="padding: 8px;">${c.mw || '-'}</td>
@@ -148,13 +152,13 @@ export class MatrixElnRenderer {
             varKeys.forEach(k => html += `<th style="padding: 8px;">${k}</th>`);
             html += `<th style="padding: 8px; color:${themeColor}; text-align:right;">Yield (%)</th></tr>`;
 
-            data.matrix.forEach((combo: any, i: number) => {
-                const currentYield = data.yields[i] !== null ? data.yields[i] : '';
+            data.matrix.forEach((combo, i: number) => {
+                const currentYield = data.yields[i] ?? '';
                 const displayYield = currentYield !== '' ? currentYield : '-';
                 
                 let yColor = "var(--text-muted)";
                 if (currentYield !== '') {
-                    const y = parseFloat(currentYield);
+                    const y = Number(currentYield);
                     if (y >= 80) yColor = "var(--text-success)";
                     else if (y >= 40) yColor = "var(--text-warning)";
                     else yColor = "var(--text-error)";
@@ -175,21 +179,19 @@ export class MatrixElnRenderer {
 
             // Action Bar
             const actionBar = wrapper.createDiv();
-            (actionBar).setCssStyles({ display: "flex", gap: "10px", marginTop: "15px", flexWrap: "wrap", justifyContent: "flex-end" });
+            actionBar.addClass("ce-k-action-bar2");
             
             const createBtn = (text: string, onClick: () => void) => {
                 const btn = actionBar.createDiv();
-                setHtml(btn, text); btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "6px 12px", fontWeight: "600", backgroundColor: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", color: "var(--text-normal)", borderRadius: "6px" });
-                btn.onmouseover = () => { btn.setCssStyles({ borderColor: themeColor, color: themeColor }); };
-                btn.onmouseout = () => { btn.setCssStyles({ borderColor: "var(--background-modifier-border)", color: "var(--text-normal)" }); };
+                setHtml(btn, text); btn.addClass("ce-k-btn3");
                 btn.onclick = onClick; return btn;
             };
 
             createBtn("📊 Export to Excel", () => {
                 let csv = `Vial\t${varKeys.join('\t')}\tYield_Percent\n`;
-                data.matrix.forEach((combo: any, i: number) => {
+                data.matrix.forEach((combo, i: number) => {
                     let row = `${i+1}`;
-                    varKeys.forEach(k => { row += `\t${typeof combo[k] === 'object' ? combo[k].name : combo[k]}`; });
+                    varKeys.forEach(k => { const item = combo[k]; row += `\t${typeof item === 'object' ? item.name : item}`; });
                     row += `\t${data.yields[i] !== null ? data.yields[i] : ''}`;
                     csv += row + '\n';
                 });
@@ -199,10 +201,10 @@ export class MatrixElnRenderer {
 
             createBtn("🤖 Export CSV (ML-Ready)", () => {
                 let csv = `${varKeys.join(',')},Yield\n`;
-                data.matrix.forEach((combo: any, i: number) => {
-                    let row: string[] = [];
-                    varKeys.forEach(k => { row.push(`"${typeof combo[k] === 'object' ? combo[k].name : combo[k]}"`); });
-                    row.push(data.yields[i] !== null ? data.yields[i] : '');
+                data.matrix.forEach((combo, i: number) => {
+                    const row: string[] = [];
+                    varKeys.forEach(k => { const item = combo[k]; row.push(`"${typeof item === 'object' ? item.name : item}"`); });
+                    row.push(String(data.yields[i] ?? ''));
                     csv += row.join(',') + '\n';
                 });
                 void navigator.clipboard.writeText(csv);
@@ -225,12 +227,12 @@ export class MatrixElnRenderer {
                     const idx = parseInt(target.getAttribute('data-idx') || '0', 10);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.empty(); target.setCssStyles({ padding: "4px" }); 
+                    target.empty(); 
                     
                     const input = createEl('input');
                     input.type = 'number'; input.step = "any";
                     input.value = currentValText;
-                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "14px", fontWeight: "bold", color: "var(--text-normal)", textAlign: "right" });
+                    input.addClass("ce-k-input3");
                     
                     target.appendChild(input); input.focus();
 
@@ -244,8 +246,8 @@ export class MatrixElnRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
-                                if (!yamlObj.yields) yamlObj.yields = new Array(yamlObj.total_reactions).fill(null);
+                                const yamlObj = parseYaml(blockText) as MatrixData;
+                                if (!yamlObj.yields) yamlObj.yields = new Array<number | null>(yamlObj.total_reactions).fill(null);
                                 
                                 const num = parseFloat(newValStr);
                                 yamlObj.yields[idx] = isNaN(num) ? null : num;
@@ -263,8 +265,8 @@ export class MatrixElnRenderer {
 
             return wrapper;
 
-        } catch (err: any) {
-            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Matrix Error:</b><br>${err.message}</div>`);
+        } catch (err) {
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Matrix Error:</b><br>${errMsg(err)}</div>`);
             return wrapper;
         }
     }

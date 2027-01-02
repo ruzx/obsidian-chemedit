@@ -1,9 +1,13 @@
 // OrganicHelpers.ts
 import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { errMsg } from './universal/chem/util';
+import { type OrganicData, typedValue, setField, type FieldValue } from './elntypes';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class OrgHelperCalculator {
-    static calculate(data: any) {
+    static calculate(data: OrganicData): OrganicData {
         if (!data.type) return data;
 
         // 1. NMR YIELD CALCULATOR
@@ -95,19 +99,19 @@ export class OrgHelperCalculator {
 }
 
 export class OrganicHelpersRenderer {
-    plugin: any;
-    constructor(plugin: any) { this.plugin = plugin; }
+    plugin: ChemEditPlugin;
+    constructor(plugin: ChemEditPlugin) { this.plugin = plugin; }
 
-    async renderBlock(source: string, el: HTMLElement, ctx: any) {
+    async renderBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
         
         const wrapper = el.createDiv();
         const themeColor = "#f59e0b"; 
         const bgSec = "var(--background-secondary)";
         const bdColor = "var(--background-modifier-border)";
 
-        wrapper.setCssStyles({ position: "relative" }); 
+        wrapper.addClass("ce-k-wrapper"); 
         wrapper.setCssStyles({ border: `1px solid ${bdColor}` }); 
-        wrapper.setCssStyles({ borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "24px", boxShadow: "0 2px 6px rgba(0, 0, 0, 0.03)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
+        wrapper.addClass("ce-k-wrapper12");
 
         // Reusable SVG Icons
         const icons = {
@@ -121,7 +125,7 @@ export class OrganicHelpersRenderer {
         };
 
         try {
-            let data = parseYaml(source);
+            let data = parseYaml(source) as OrganicData;
             if (!data) throw new Error("Empty YAML Data.");
             data = OrgHelperCalculator.calculate(data);
 
@@ -136,13 +140,13 @@ export class OrganicHelpersRenderer {
                 <div style="height: 2px; background-color: ${themeColor}; margin-top: 12px; opacity: 0.5;"></div>
             </div>`;
 
-            const formatNum = (num: any, decimals: number = 2) => {
+            const formatNum = (num: unknown, decimals: number = 2) => {
                 const n = Number(num);
                 if (isNaN(n) || n === 0) return '-';
                 return (n % 1 === 0) ? n.toString() : n.toFixed(decimals);
             };
 
-            const makeEditableRoot = (key: string, val: any, inputType = 'number', unit = "") => {
+            const makeEditableRoot = (key: string, val: FieldValue, inputType = 'number', unit = "") => {
                 const displayVal = val !== undefined ? (inputType==='number' ? formatNum(val, 2) : val) : '-';
                 const rawVal = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<span class="org-editable" data-type="root" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawVal}" title="Double-click to edit" style="cursor: text; border-bottom: 2px dotted ${themeColor}; font-weight: 700; color: var(--text-normal); padding: 0 2px;">${displayVal}${unit}</span>`;
@@ -473,7 +477,7 @@ export class OrganicHelpersRenderer {
                     input.type = inputType === 'text' || inputType === 'string' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${themeColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
+                    input.addClass("ce-k-input4");
                     
                     target.appendChild(input); input.focus();
 
@@ -487,19 +491,10 @@ export class OrganicHelpersRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
-                                let valToSave: any = newValStr;
-                                if (inputType === 'number') { const num = parseFloat(newValStr); valToSave = isNaN(num) ? undefined : num; } 
-                                else { valToSave = newValStr === '' ? undefined : newValStr; }
+                                let yamlObj = parseYaml(blockText) as OrganicData;
+                                const valToSave = typedValue(newValStr, inputType);
 
-                                if (type === 'root') {
-                                    if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
-                                } else {
-                                    if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
-                                    if (valToSave === undefined) delete yamlObj[type!][idx][key];
-                                    else yamlObj[type!][idx][key] = valToSave;
-                                }
+                                setField(yamlObj, type, idx, key, valToSave);
                                 
                                 yamlObj = OrgHelperCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
@@ -515,13 +510,11 @@ export class OrganicHelpersRenderer {
 
             // Action Bar (Excel Copy Output)
             const actionBar = wrapper.createDiv();
-            (actionBar).setCssStyles({ position: "absolute", top: "15px", right: "15px", display: "flex", gap: "8px", zIndex: "10" });
+            actionBar.addClass("ce-k-action-bar");
             
             const createActionBarBtn = (text: string, onClick: () => void) => {
                 const btn = actionBar.createDiv();
-                setHtml(btn, text); btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 10px", fontWeight: "600", backgroundColor: "transparent", border: "1px solid var(--background-modifier-border)", color: "var(--text-muted)", borderRadius: "4px" });
-                btn.onmouseover = () => { btn.setCssStyles({ borderColor: themeColor, color: themeColor }); };
-                btn.onmouseout = () => { btn.setCssStyles({ borderColor: "var(--background-modifier-border)", color: "var(--text-muted)" }); };
+                setHtml(btn, text); btn.addClass("ce-k-btn", "ce-k-amber");
                 btn.onclick = onClick; return btn;
             };
 
@@ -550,8 +543,8 @@ export class OrganicHelpersRenderer {
 
             return wrapper;
 
-        } catch (err: any) {
-            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Organic Helper Error:</b><br>${err.message}</div>`);
+        } catch (err) {
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Organic Helper Error:</b><br>${errMsg(err)}</div>`);
             return wrapper;
         }
     }

@@ -2,14 +2,14 @@
 // High-resolution PNG / SVG copies of a structure. The 3D view itself is universal/plugin/view3d.ts.
 
 import { Notice } from 'obsidian';
-import { ChemDataEngine } from './ChemDataEngine';
+import { ChemDataEngine, type Ocl } from './ChemDataEngine';
 import { oclMoleculeFrom } from './NmrView';
 
 // ---------------------------------------------------------------------------
 // OpenChemLib helpers
 // ---------------------------------------------------------------------------
 
-async function getOCL(): Promise<any> {
+async function getOCL(): Promise<Ocl> {
     await ChemDataEngine.init();
     const OCL = ChemDataEngine.getOCL();
     if (!OCL) throw new Error('OpenChemLib is not available');
@@ -25,7 +25,7 @@ export async function depictionSvg(src: string, width = 500, height = 380): Prom
     const OCL = await getOCL();
     const mol = oclMoleculeFrom(OCL, src);
     const id = `cepng${Math.random().toString(36).slice(2, 8)}`;
-    let svg: string = mol.toSVG(width, height, id, { autoCrop: true, autoCropMargin: 20, suppressChiralText: true, noStereoProblem: true });
+    let svg = mol.toSVG(width, height, id, { autoCrop: true, autoCropMargin: 20, suppressChiralText: true, noStereoProblem: true });
     // white background so the PNG/SVG looks right everywhere (documents, slides, dark apps)
     svg = svg.replace(/(<svg[^>]*>)/, '$1<rect x="-10000" y="-10000" width="20000" height="20000" fill="#ffffff"/>');
     return svg;

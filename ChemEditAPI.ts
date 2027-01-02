@@ -2,6 +2,8 @@
 import { ChemDataEngine } from './ChemDataEngine';
 import { predictNmrText } from './NmrView';
 import { getCompoundLibrary, addCompoundToLibrary, createNewElnExperiment } from './SharedEln';
+import { svgTextOf } from './utils';
+import type { Ketcher } from 'ketcher-core';
 import type ChemEditPlugin from './main';
 
 export interface ChemEditAPI {
@@ -9,7 +11,7 @@ export interface ChemEditAPI {
     renderStructure: (data: string, width: number, height: number) => Promise<HTMLElement | null>;
     ketcher: {
         openEditor: (initialData: string, format: string, onSave: (data: string, isFile: boolean, format?: string) => void) => void;
-        getHeadless: () => Promise<any>;
+        getHeadless: () => Promise<Ketcher>;
         convertFormat: (data: string, outputFormat: string) => Promise<string>;
     };
     data: {
@@ -45,7 +47,7 @@ export function buildChemEditAPI(plugin: ChemEditPlugin): ChemEditAPI {
             getHeadless: async () => await getKetcherSafely(),
             convertFormat: async (data, outputFormat) => {
                 const k = await getKetcherSafely(); await k.setMolecule(data);
-                if (outputFormat === 'svg') return await k.generateImage(await k.getKet(), { outputFormat: 'svg' });
+                if (outputFormat === 'svg') return await svgTextOf(await k.generateImage(await k.getKet(), { outputFormat: 'svg' }));
                 if (outputFormat === 'smiles') return await k.getSmiles(); return await k.getMolfile();
             }
         },

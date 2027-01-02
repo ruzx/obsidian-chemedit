@@ -3,7 +3,8 @@ import { App, setIcon, MarkdownPostProcessorContext, Menu, Modal, Notice, TFile,
 import type ChemEditPlugin from "./main";
 import { ChemDoc, buildGraph, components, newId } from "../chem/model";
 import { parseAny, docToSmiles, reactionRoles } from "../chem/index";
-import { ElnData, ElnCompound, Role, calculateEln, greenMetrics, fmtMass, fmtVol, fmtMmol, fmtEq, characterizationTemplate, CalcRow, ElnCalc } from "../chem/eln";
+import { ElnData, ElnCompound, Role, calculateEln, greenMetrics, costs, worstSolvent, fmtMass, fmtVol, fmtMmol, fmtEq, characterizationTemplate, CalcRow, ElnCalc } from "../chem/eln";
+import { GUIDE_NOTE } from "../chem/solvents";
 
 import { insertInSection, ElnCtx, StepModal, PhotoModal, ColumnModal, RecrystModal, AnalyticsModal, RisksModal, EquipmentModal, ElectroModal, ConclusionModal, insertIntoNote, nowHM, dateStamp, suggestHazards } from "./labbook";
 import { TlcModal } from "./tlc";
@@ -260,6 +261,24 @@ export class ElnRenderer {
     if (calc.atomEconomy !== null && !simple) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Atom economy ${calc.atomEconomy.toFixed(0)}%` });
     const green = simple ? null : greenMetrics(calc);
     if (green) for (const [k, v] of [["E-factor", green.eFactor], ["PMI", green.pmi]] as const) cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `${k} ${v.toFixed(2)}`, attr: { "aria-label": "From the reagents alone, without solvents and work-up" } });
+    if (!simple) {
+      const money = costs(d, calc);
+      if (money.total !== null) {
+        const cur = money.currency ? ` ${money.currency}` : "";
+        const per = money.perGram !== null ? ` · ${money.perGram.toFixed(money.perGram < 10 ? 2 : 0)}${cur} per g of product` : "";
+        cond.createSpan({ cls: "ce-eln-chip ce-eln-calc", text: `Cost ${money.total.toFixed(money.total < 10 ? 2 : 0)}${cur}${per}`, attr: { "aria-label": money.missing.length ? `No price for: ${money.missing.join(", ")}` : "From the prices written on the compounds" } });
+      }
+      const worst = worstSolvent(d);
+      if (worst) {
+        const cls = worst.rank === "recommended" ? " is-good" : worst.rank === "problematic" ? " is-mid" : " is-bad";
+        cond.createSpan({
+          cls: "ce-eln-chip ce-eln-calc ce-eln-solv" + cls,
+          text: `Solvent: ${worst.name} ${worst.rank}`,
+          attr: { "aria-label": `${GUIDE_NOTE} ${worst.name}: S ${worst.s} / H ${worst.h} / E ${worst.e}.${worst.better ? ` Greener: ${worst.better}.` : ""}` },
+        });
+        if (worst.better && (worst.rank === "hazardous" || worst.rank === "highly hazardous")) cond.createSpan({ cls: "ce-eln-chip ce-eln-hint", text: `try ${worst.better}` });
+      }
+    }
 
     // stoichiometry table
     const wrap = box.createDiv({ cls: "ce-eln-tablewrap" });

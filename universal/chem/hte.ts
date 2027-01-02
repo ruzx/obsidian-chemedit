@@ -3,6 +3,8 @@ import { str } from "./util";
 // (full factorial, balanced subset, one-factor-at-a-time) and Bayesian optimisation
 // (Gaussian process + expected improvement, batch via "kriging believer").
 
+import { expectedImprovement, fitGP } from "./gp";
+
 export interface HLevel { name: string; smiles?: string; mw?: number; eq?: number; density?: number; solid?: boolean; components?: unknown; [k: string]: unknown }
 export interface HComp { name: string; role?: string; smiles?: string; mw?: number; eq?: number; density?: number; conc_M?: number; solid?: boolean }
 /** param: a level value that changes the set-up instead of adding a chemical (conc_M, volume_ul, temperature, time) */
@@ -187,54 +189,12 @@ function encode(c: Record<string, string>, factors: HFactor[]): number[] {
     return hi > lo ? ((numVal(c[f.name] ?? "") ?? lo) - lo) / (hi - lo) : 0;
   });
 }
-function chol(A: number[][]): number[][] | null {
-  const n = A.length, L = A.map(() => new Array<number>(n).fill(0));
-  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
-    let s = A[i][j];
-    for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-    if (i === j) { if (s <= 0) return null; L[i][i] = Math.sqrt(s); } else L[i][j] = s / L[j][j];
-  }
-  return L;
-}
-const solveL = (L: number[][], b: number[]) => { const x = b.slice(); for (let i = 0; i < x.length; i++) { for (let k = 0; k < i; k++) x[i] -= L[i][k] * x[k]; x[i] /= L[i][i]; } return x; };
-const solveLT = (L: number[][], b: number[]) => { const x = b.slice(); for (let i = x.length - 1; i >= 0; i--) { for (let k = i + 1; k < x.length; k++) x[i] -= L[k][i] * x[k]; x[i] /= L[i][i]; } return x; };
-const erf = (x: number) => { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; };
-const Phi = (z: number) => 0.5 * (1 + erf(z / Math.SQRT2));
-const phi = (z: number) => Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
-
 export interface Suggestion { f: Record<string, string>; mean: number; sd: number; ei: number }
 
-function gpFit(X: number[][], y: number[], isNum: boolean[]) {
-  // categorical kernel: additive main effects (share of matching factors) + interaction term (all factors equal)
-  // mixed kernel: categorical factors → match/no match; numeric factors → smooth RBF on the scaled value.
-  // additive main effects + product interaction term
-  const kern = (a: number[], b: number[], rho: number) => {
-    let m = 0, prod = 1;
-    for (let i = 0; i < a.length; i++) {
-      const sim = isNum[i] ? Math.exp(-((a[i] - b[i]) ** 2) / (2 * 0.35 * 0.35)) : a[i] === b[i] ? 1 : 0;
-      m += sim; prod *= sim;
-    }
-    return (1 - rho) * (m / a.length) + rho * prod + 0.05;
-  };
-  let best: { L: number[][]; alpha: number[]; l: number; noise: number; lml: number; amp: number } | null = null;
-  for (const l of [0.05, 0.2, 0.4, 0.7]) for (const noise of [0.03, 0.08]) for (const amp of [1, 2, 4]) {
-    const K = X.map((a, i) => X.map((b, j) => amp * kern(a, b, l) + (i === j ? noise : 0)));
-    const L = chol(K);
-    if (!L) continue;
-    const alpha = solveLT(L, solveL(L, y));
-    const lml = -0.5 * y.reduce((s, v, i) => s + v * alpha[i], 0) - L.reduce((s, r, i) => s + Math.log(r[i]), 0);
-    if (!best || lml > best.lml) best = { L, alpha, l, noise, lml, amp };
-  }
-  if (!best) return null;
-  const { L, alpha, l, amp } = best;
-  return (x: number[]) => {
-    const k = X.map((a) => amp * kern(a, x, l));
-    const mean = k.reduce((s, v, i) => s + v * alpha[i], 0);
-    const v = solveL(L, k);
-    const varr = Math.max(1e-9, amp * kern(x, x, l) - v.reduce((s, q) => s + q * q, 0));
-    return { mean, sd: Math.sqrt(varr) };
-  };
-}
+const gpFit = (X: number[][], y: number[], isNum: boolean[]) => {
+  const g = fitGP(X, y, isNum);
+  return g ? g.predict : null;
+};
 
 /** Suggest the next `n` untested combinations by expected improvement (yields 0–100). */
 export function suggestBO(d: HteData, n: number): { picks: Suggestion[]; ranked: Suggestion[]; mode: "bo" | "explore" } {
@@ -258,8 +218,7 @@ export function suggestBO(d: HteData, n: number): { picks: Suggestion[]; ranked:
   if (!gp) return { picks: [], ranked: [], mode: "bo" };
   const score = (pred: (x: number[]) => { mean: number; sd: number }, bestY: number) => (c: Record<string, string>): Suggestion => {
     const p = pred(encode(c, factors));
-    const z = (p.mean - bestY - 0.01) / p.sd;
-    const ei = (p.mean - bestY - 0.01) * Phi(z) + p.sd * phi(z);
+    const ei = expectedImprovement(p.mean, p.sd, bestY);
     return { f: c, mean: p.mean * sdY + mu, sd: p.sd * sdY, ei: ei * sdY };
   };
   const ranked = untested.map(score(gp, Math.max(...Y))).sort((a, b) => b.ei - a.ei);

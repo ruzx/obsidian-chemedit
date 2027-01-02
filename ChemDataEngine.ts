@@ -2,8 +2,12 @@
 // NOTICE: We removed the top-level import of 'openchemlib'.
 // It is now loaded dynamically in the background to prevent Obsidian startup lag.
 
+import type * as OclModule from 'openchemlib';
+export type Ocl = typeof OclModule;
+export type OclMolecule = OclModule.Molecule;
+
 export class ChemDataEngine {
-    private static OCL: any = null;
+    private static OCL: Ocl | null = null;
     private static resourcesOk = false;
 
     /**
@@ -19,14 +23,14 @@ export class ChemDataEngine {
         if (!ChemDataEngine.OCL) {
             try {
                 // Dynamically import the heavy library off the main startup thread
-                const OCL: any = await import('openchemlib');
+                const OCL: Ocl = await import('openchemlib');
                 // OpenChemLib >= 9 needs its static resources registered before MoleculeProperties /
                 // ToxicityPredictor / conformers work; without this every property call throws and the
                 // ELN falls back to the slow headless-Ketcher path ("Calculating..." for ~5 s).
                 ChemDataEngine.OCL = OCL;
-                if (OCL.Resources && !ChemDataEngine.resourcesOk) {
+                if (!ChemDataEngine.resourcesOk) {
                     try {
-                        const res: any = await import('./node_modules/openchemlib/dist/resources.json');
+                        const res = await import('./node_modules/openchemlib/dist/resources.json');
                         OCL.Resources.register(res.default ?? res);
                         ChemDataEngine.resourcesOk = true;
                     } catch (e) { console.error("ChemEdit: OpenChemLib resources not loaded", e); }
@@ -38,7 +42,7 @@ export class ChemDataEngine {
     }
 
     /** The lazily-loaded OpenChemLib module (null until init() resolved). */
-    static getOCL(): any { return ChemDataEngine.OCL; }
+    static getOCL(): Ocl | null { return ChemDataEngine.OCL; }
 
     static getPropertiesFromSmiles(smiles: string) {
         if (!ChemDataEngine.OCL) { void ChemDataEngine.init(); return null; }
@@ -51,7 +55,7 @@ export class ChemDataEngine {
             const sForMw = s.replace(/[/\\]/g, '');
             
             const mol = ChemDataEngine.OCL.Molecule.fromSmiles(sForMw);
-            return ChemDataEngine.extractProps(mol);
+            return ChemDataEngine.extractProps(ChemDataEngine.OCL, mol);
         } catch  {
             return null; // Fails gracefully if it hits complex transition metals like Pd/Fe
         }
@@ -61,20 +65,18 @@ export class ChemDataEngine {
         if (!ChemDataEngine.OCL) { void ChemDataEngine.init(); return null; }
         try {
             const mol = ChemDataEngine.OCL.Molecule.fromMolfile(molblock);
-            return ChemDataEngine.extractProps(mol);
+            return ChemDataEngine.extractProps(ChemDataEngine.OCL, mol);
         } catch  {
             return null;
         }
     }
 
-    private static extractProps(mol: any) {
-        const OCL = ChemDataEngine.OCL;
+    private static extractProps(OCL: Ocl, mol: OclMolecule) {
         const formulaObj = mol.getMolecularFormula();
         const props = new OCL.MoleculeProperties(mol);
         
         let alerts: string[] = [];
-        // Gracefully handle if the Toxicity Predictor isn't bundled in this OCL version
-        if (OCL.ToxicityPredictor) {
+        {
             const toxicity = new OCL.ToxicityPredictor();
             if (toxicity.assessRisk(mol, OCL.ToxicityPredictor.TYPE_MUTAGENIC) > 0) alerts.push("Mutagenic");
             if (toxicity.assessRisk(mol, OCL.ToxicityPredictor.TYPE_TUMORIGENIC) > 0) alerts.push("Tumorigenic");
@@ -87,8 +89,8 @@ export class ChemDataEngine {
             formula: formulaObj.formula,
             logp: props.logP,
             tpsa: props.polarSurfaceArea,
-            hbd: props.hydrogenDonorCount,
-            hba: props.hydrogenAcceptorCount,
+            hbd: props.donorCount,
+            hba: props.acceptorCount,
             rotatableBonds: props.rotatableBondCount,
             alerts: alerts.length > 0 ? alerts.join(", ") : "None"
         };
@@ -100,17 +102,18 @@ export class ChemDataEngine {
             if (!targetSmiles || !querySmilesOrSmarts) return false;
             const smilesList = targetSmiles.includes('>>') ? targetSmiles.split('>>').flatMap((s: string) => s.split('.')) : targetSmiles.split('.');
 
-            let queryMol;
+            const OCL = ChemDataEngine.OCL;
+            let queryMol: OclMolecule;
             try { 
                 const qForMatch = querySmilesOrSmarts.replace(/[/\\]/g, '');
                 queryMol = ChemDataEngine.OCL.Molecule.fromSmiles(qForMatch); 
             } 
             catch { 
-                queryMol = ChemDataEngine.OCL.Molecule.fromSmarts(querySmilesOrSmarts); 
+                queryMol = new OCL.SmilesParser({ smartsMode: 'smarts' }).parseMolecule(querySmilesOrSmarts); 
             }
             
             queryMol.setFragment(true); 
-            const searcher = new ChemDataEngine.OCL.SSSearcher();
+            const searcher = new OCL.SSSearcher();
             searcher.setFragment(queryMol);
 
             for (let smi of smilesList) {
@@ -118,7 +121,7 @@ export class ChemDataEngine {
                 try {
                     const cleanSmi = smi.split(' |')[0].trim();
                     const sForMatch = cleanSmi.replace(/[/\\]/g, '');
-                    const targetMol = ChemDataEngine.OCL.Molecule.fromSmiles(sForMatch);
+                    const targetMol = OCL.Molecule.fromSmiles(sForMatch);
                     searcher.setMolecule(targetMol);
                     if (searcher.isFragmentInMolecule()) return true;
                 } catch { /* not needed here */ }

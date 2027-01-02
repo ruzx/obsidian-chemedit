@@ -2,9 +2,13 @@
 import { App, Menu, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import { calculateMwOffline, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { errMsg } from './universal/chem/util';
+import { type PolymerData, type PolymerList, type PolymerRow, setField, typedValue, type FieldValue } from './elntypes';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class PolymerCalculator {
-    static calculate(data: any) {
+    static calculate(data: PolymerData): PolymerData {
         if (!data.monomers) data.monomers = [];
         if (!data.initiators) data.initiators = [];
         if (!data.agents) data.agents = [];
@@ -16,15 +20,15 @@ export class PolymerCalculator {
         // ==========================================
         if (data.type === 'formulation') {
             let totalPhr = 0;
-            data.components.forEach((c: any) => {
+            data.components.forEach((c) => {
                 c.phr = c.phr || 0;
                 totalPhr += c.phr;
             });
 
             const targetMassMg = data.target_mass_mg || (data.target_mass_g ? data.target_mass_g * 1000 : 100000); // Default 100g
 
-            data.components.forEach((c: any) => {
-                c.wt_frac = totalPhr > 0 ? c.phr / totalPhr : 0;
+            data.components.forEach((c) => {
+                c.wt_frac = totalPhr > 0 ? (c.phr ?? 0) / totalPhr : 0;
                 c.mass_mg = targetMassMg * c.wt_frac;
                 c.mass_g = c.mass_mg / 1000;
                 if (c.density) c.volume_ml = c.mass_g / c.density;
@@ -40,7 +44,7 @@ export class PolymerCalculator {
         let totalMonomerEq = 0;
         let baseMonomerMw = 0;
         
-        data.monomers.forEach((m: any) => {
+        data.monomers.forEach((m) => {
             m.eq = m.eq || m.mol_ratio || 1;
             totalMonomerEq += m.eq;
             if (m.eq === 1 && m.mw) baseMonomerMw = m.mw;
@@ -52,15 +56,15 @@ export class PolymerCalculator {
         
         let totalMonomerMassWeight = 0;
         if (totalMonomerEq > 0) {
-            data.monomers.forEach((m: any) => { totalMonomerMassWeight += (m.eq / totalMonomerEq) * (m.mw || 0); });
+            data.monomers.forEach((m) => { totalMonomerMassWeight += (m.eq / totalMonomerEq) * (m.mw || 0); });
         }
         
-        data.initiators.forEach((i: any) => {
+        data.initiators.forEach((i) => {
             if (i.ratio_to_monomer) i.eq = totalMonomerEq * i.ratio_to_monomer;
             else if (!i.eq) i.eq = totalMonomerEq / targetDp;
         });
         
-        data.agents.forEach((a: any) => {
+        data.agents.forEach((a) => {
             if (a.ratio_to_monomer) a.eq = totalMonomerEq * a.ratio_to_monomer;
             else if (!a.eq) a.eq = totalMonomerEq / targetDp;
         });
@@ -71,13 +75,13 @@ export class PolymerCalculator {
 
         if (targetMassMg) {
             let totalRelativeMass = 0;
-            data.monomers.forEach((m:any) => totalRelativeMass += m.eq * (m.mw || 0));
-            data.initiators.forEach((i:any) => totalRelativeMass += i.eq * (i.mw || 0));
-            data.agents.forEach((a:any) => totalRelativeMass += a.eq * (a.mw || 0));
+            data.monomers.forEach((m) => totalRelativeMass += m.eq * (m.mw || 0));
+            data.initiators.forEach((i) => totalRelativeMass += i.eq * (i.mw || 0));
+            data.agents.forEach((a) => totalRelativeMass += a.eq * (a.mw || 0));
 
             const scaleFactor = totalRelativeMass > 0 ? targetMassMg / totalRelativeMass : 0;
 
-            const applyScale = (arr: any[]) => {
+            const applyScale = (arr: PolymerRow[]) => {
                 arr.forEach(item => {
                     item.mmol = item.eq * scaleFactor;
                     item.mass_mg = item.mmol * (item.mw || 0);
@@ -96,20 +100,20 @@ export class PolymerCalculator {
 }
 
 export class PolymerElnRenderer {
-    plugin: any;
+    plugin: ChemEditPlugin;
 
-    constructor(plugin: any) {
+    constructor(plugin: ChemEditPlugin) {
         this.plugin = plugin;
     }
 
-    async renderPolymerBlock(source: string, el: HTMLElement, ctx: any) {
+    async renderPolymerBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
         
         const wrapper = el.createDiv();
-        wrapper.setCssStyles({ position: "relative", border: "1px solid var(--interactive-accent)", padding: "45px 15px 15px 15px", borderRadius: "12px", backgroundColor: "var(--background-primary-alt)", boxShadow: "0 4px 12px rgba(0, 0, 0, 0.05)", fontFamily: "var(--font-interface)", width: "100%" });
+        wrapper.addClass("ce-k-wrapper13");
         setHtml(wrapper, `<h3 class="color-text-muted" style="text-align:center;">⏳ Calculating Macromolecules...</h3>`);
 
         try {
-            const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match, p1) => {
+            const safeSource = source.replace(/smiles:\s*(.*)$/gm, (match: string, p1: string) => {
                 let s = p1.trim();
                 if (!s) return match;
                 let comment = "";
@@ -120,10 +124,10 @@ export class PolymerElnRenderer {
                 return `smiles: '${s}'${comment}`;
             });
             
-            let data = parseYaml(safeSource);
+            let data = parseYaml(safeSource) as PolymerData;
             if (!data) throw new Error("Empty YAML Data.");
 
-            const fetchMws = async (arr: any[]) => {
+            const fetchMws = async (arr: PolymerRow[]) => {
                 if(!arr) return;
                 for (const item of arr) {
                     if (item.smiles && (!item.mw || item.mw <= 0)) {
@@ -158,13 +162,13 @@ export class PolymerElnRenderer {
                     const originalNodes = Array.from(target.childNodes);
                     const currentValText = target.getAttribute('data-raw-value') || '';
                     
-                    target.empty(); target.setCssStyles({ padding: "4px" }); 
+                    target.empty(); 
                     
                     const input = createEl('input');
                     input.type = inputType === 'text' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: "1px solid var(--interactive-accent)", borderRadius: "4px", background: "var(--background-primary)" });
+                    input.addClass("ce-k-input5");
                     
                     target.appendChild(input); input.focus();
 
@@ -178,48 +182,35 @@ export class PolymerElnRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
-                                let valToSave: any = newValStr;
-                                if (inputType === 'number') { const num = parseFloat(newValStr); valToSave = isNaN(num) ? undefined : num; } 
-                                else { valToSave = newValStr === '' ? undefined : newValStr; }
+                                let yamlObj = parseYaml(blockText) as PolymerData;
+                                const valToSave = typedValue(newValStr, inputType);
 
-                                if (type === 'root') {
-                                    if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
-                                } else if (type === 'characterization') {
-                                    if (!yamlObj.characterization) yamlObj.characterization = {};
-                                    if (valToSave === undefined) delete yamlObj.characterization[key]; else yamlObj.characterization[key] = valToSave;
-                                } else {
-                                    if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
-                                    if (valToSave === undefined) { delete yamlObj[type!][idx][key]; } 
-                                    else { yamlObj[type!][idx][key] = valToSave; }
-                                }
+                                if (type === 'characterization') setField(yamlObj.characterization ??= {}, 'root', 0, key, valToSave);
+                                else setField(yamlObj, type, idx, key, valToSave);
                                 
                                 yamlObj = PolymerCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch  { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
-                        } else { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
+                            } catch  { target.replaceChildren(...originalNodes); }
+                        } else { target.replaceChildren(...originalNodes); }
                     };
 
                     input.onblur = finishEdit;
-                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); } };
+                    input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); else if (ev.key === 'Escape') { input.onblur = null; target.replaceChildren(...originalNodes); } };
                 }
             });
 
             // --- ACTION BAR ---
             const actionBar = wrapper.createDiv();
-            (actionBar).setCssStyles({ position: "absolute", top: "8px", right: "10px", display: "flex", gap: "5px", zIndex: "10", flexWrap: "wrap", justifyContent: "flex-end" });
+            actionBar.addClass("ce-k-action-bar3");
 
             const createBtn = (text: string, title: string, onClick: (e?: MouseEvent) => void) => {
                 const btn = actionBar.createDiv();
-                setHtml(btn, text); btn.title = title; btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 8px", backgroundColor: "var(--background-secondary)", border: "1px solid var(--background-modifier-border)", color: "var(--text-normal)", borderRadius: "4px" });
-                btn.onmouseover = () => btn.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
-                btn.onmouseout = () => btn.setCssStyles({ backgroundColor: "var(--background-secondary)" });
+                setHtml(btn, text); btn.title = title; btn.addClass("ce-k-btn4");
                 btn.onclick = onClick; return btn;
             };
 
-            const updateYamlState = (mutate: (y: any) => void) => {
+            const updateYamlState = (mutate: (y: PolymerData) => void) => {
                 if (!view) return;
                 let info = ctx.getSectionInfo(el);
                 if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
@@ -227,7 +218,7 @@ export class PolymerElnRenderer {
                 if (!sameBlock(view, ctx, info)) return;
                 const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                 try {
-                    const yamlObj = parseYaml(blockText);
+                    const yamlObj = parseYaml(blockText) as PolymerData;
                     mutate(yamlObj);
                     const newYaml = stringifyYaml(yamlObj);
                     view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
@@ -281,17 +272,17 @@ export class PolymerElnRenderer {
                 </div>
             </div>`;
 
-            const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number' | 'text' = 'number', customHtml?: string, extraStyles: string = "") => {
+            const makeEditableTd = (type: string, i: number, key: string, val: FieldValue, inputType: 'number' | 'text' = 'number', customHtml?: string, extraStyles: string = "") => {
                 let cellHtml = customHtml !== undefined ? customHtml : '-';
-                let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
+                const rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 if (customHtml === undefined) {
-                    if (inputType === 'text') cellHtml = val ? val : '-';
+                    if (inputType === 'text') cellHtml = val ? String(val) : '-';
                     else { const numVal = Number(val); cellHtml = (!isNaN(numVal) && numVal > 0) ? numVal.toFixed(2) : '-'; }
                 }
                 return `<td class="eln-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 10px; cursor: text; transition: background 0.2s; ${extraStyles}">${cellHtml}</td>`;
             };
 
-            const makeEditableRoot = (key: string, val: any, type: string = 'root', inputType = 'number') => {
+            const makeEditableRoot = (key: string, val: FieldValue, type: string = 'root', inputType = 'number') => {
                 const displayVal = val || '-';
                 const rawVal = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<span class="eln-editable" data-type="${type}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawVal}" title="Double-click to edit" style="cursor: text; border-bottom: 1px dashed var(--interactive-accent); display: inline-block;">${displayVal}</span>`;
@@ -312,7 +303,7 @@ export class PolymerElnRenderer {
                         <th style="padding: 10px;">Component</th><th style="padding: 10px;">Structure</th><th style="padding: 10px;">PHR</th><th style="padding: 10px;">Wt %</th><th style="padding: 10px;">Mass [g]</th><th style="padding: 10px;">Vol [mL]</th>
                     </tr>`;
                 
-                data.components.forEach((c: any, i: number) => {
+                data.components.forEach((c, i: number) => {
                     html += `<tr style="border-bottom: 1px solid ${bdColor};">
                         ${makeEditableTd('components', i, 'name', c.name, 'text', c.name, "font-weight:600;")}
                         <td style="padding: 10px;"><div class="poly-struct" data-type="components" data-idx="${i}" data-smiles="${c.smiles||''}"></div></td>
@@ -347,7 +338,7 @@ export class PolymerElnRenderer {
                     </div>
                     <div style="flex: 1; min-width: 120px; background: var(--background-secondary); padding: 10px; border-radius: 6px; border: 1px solid var(--background-modifier-border); text-align:center;">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Dispersity (Đ)</div>
-                        <div style="font-size:18px; font-weight:bold; color:${char.dispersity < 1.2 ? 'var(--text-success)' : 'var(--text-warning)'};">${makeEditableRoot('dispersity', char.dispersity, 'characterization')}</div>
+                        <div style="font-size:18px; font-weight:bold; color:${Number(char.dispersity) < 1.2 ? 'var(--text-success)' : 'var(--text-warning)'};">${makeEditableRoot('dispersity', char.dispersity, 'characterization')}</div>
                     </div>
                     <div style="flex: 1; min-width: 120px; background: var(--background-secondary); padding: 10px; border-radius: 6px; border: 1px solid var(--background-modifier-border); text-align:center;">
                         <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Thermal Tg [°C]</div>
@@ -363,7 +354,7 @@ export class PolymerElnRenderer {
                         <th style="padding: 10px;">Name</th><th style="padding: 10px;">Structure</th><th style="padding: 10px;">Eq (Ratio)</th><th style="padding: 10px;">MW</th><th style="padding: 10px;">n [mmol]</th><th style="padding: 10px;">m [g]</th><th style="padding: 10px;">V [mL]</th>
                     </tr>`;
                 
-                data.monomers.forEach((m: any, i: number) => {
+                data.monomers.forEach((m, i: number) => {
                     html += `<tr style="border-bottom: 1px solid ${bdColor};">
                         ${makeEditableTd('monomers', i, 'name', m.name, 'text', m.name, "font-weight:600;")}
                         <td style="padding: 10px;"><div class="poly-struct" data-type="monomers" data-idx="${i}" data-smiles="${m.smiles||''}"></div></td>
@@ -384,7 +375,7 @@ export class PolymerElnRenderer {
                             <th style="padding: 10px;">Role</th><th style="padding: 10px;">Name</th><th style="padding: 10px;">Structure</th><th style="padding: 10px;">[M]/[I] Ratio</th><th style="padding: 10px;">n [mmol]</th><th style="padding: 10px;">m [mg]</th>
                         </tr>`;
                     
-                    const renderAgent = (a: any, role: string, type: string, idx: number) => {
+                    const renderAgent = (a: PolymerRow, role: string, type: string, idx: number) => {
                         const baseEq = data.monomers[0]?.eq || 1;
                         const aEq = a.eq || 1;
                         const mToIRatio = baseEq / aEq;
@@ -399,8 +390,8 @@ export class PolymerElnRenderer {
                         </tr>`;
                     };
 
-                    data.initiators.forEach((i: any, idx: number) => renderAgent(i, "Initiator", "initiators", idx));
-                    data.agents.forEach((a: any, idx: number) => renderAgent(a, "CTA/Agent", "agents", idx));
+                    data.initiators.forEach((i, idx: number) => renderAgent(i, "Initiator", "initiators", idx));
+                    data.agents.forEach((a, idx: number) => renderAgent(a, "CTA/Agent", "agents", idx));
                     
                     html += `</table></div>`;
                 }
@@ -418,20 +409,20 @@ export class PolymerElnRenderer {
             nodes.forEach(node => {
                 const elNode = node as HTMLElement;
                 const smiles = elNode.dataset.smiles;
-                const type = elNode.dataset.type as string;
+                const type = elNode.dataset.type as PolymerList;
                 const idx = parseInt(elNode.dataset.idx || '0', 10);
 
-                elNode.setCssStyles({ width: `120px`, height: `80px`, cursor: "pointer" }); elNode.title = "Double-click to edit structure"; 
+                elNode.addClass("ce-k-el-node"); elNode.title = "Double-click to edit structure"; 
                 elNode.setText("⏳");
                 
                 if (smiles) {
                     window.requestAnimationFrame(() => { void (async () => {
                         const renderEl = await this.plugin.api.renderStructure(smiles, 120, 80);
                         elNode.empty();
-                        if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); elNode.appendChild(renderEl); } 
+                        if (renderEl) { renderEl.addClass("ce-k-render-el"); elNode.appendChild(renderEl); } 
                         else elNode.setText("❌");
                     })(); });
-                } else { elNode.setText("Draw..."); elNode.setCssStyles({ color: "var(--text-muted)" }); }
+                } else { elNode.setText("Draw..."); elNode.addClass("ce-k-muted"); }
 
                 elNode.addEventListener('dblclick', (e) => {
                     e.stopPropagation();
@@ -443,9 +434,9 @@ export class PolymerElnRenderer {
                         if (!sameBlock(view, ctx, info)) return;
                         const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         try {
-                            const yamlObj = parseYaml(blockText);
+                            const yamlObj = parseYaml(blockText) as PolymerData;
                             yamlObj[type][idx].smiles = newData;
-                            delete yamlObj[type][idx].mw; // wipe mw so it recalculates
+                            delete (yamlObj[type][idx] as Partial<PolymerRow>).mw; // wipe mw so it recalculates
                             const newYaml = stringifyYaml(yamlObj);
                             view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                         } catch  { /* not needed here */ }
@@ -455,18 +446,18 @@ export class PolymerElnRenderer {
 
             return wrapper;
 
-        } catch (err: any) {
-            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Polymer ELN Error:</b><br>${err.message}</div>`);
+        } catch (err) {
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Polymer ELN Error:</b><br>${errMsg(err)}</div>`);
             return wrapper;
         }
     }
 }
 
 export class PolymerMetaEditorModal extends Modal {
-    plugin: any; data: any; onSave: (updated: any) => void;
+    plugin: ChemEditPlugin; data: PolymerData; onSave: (updated: PolymerData) => void;
     
-    constructor(app: App, plugin: any, yamlObj: any, onSave: (updated: any) => void) {
-        super(app); this.plugin = plugin; this.data = JSON.parse(JSON.stringify(yamlObj));
+    constructor(app: App, plugin: ChemEditPlugin, yamlObj: PolymerData, onSave: (updated: PolymerData) => void) {
+        super(app); this.plugin = plugin; this.data = JSON.parse(JSON.stringify(yamlObj)) as PolymerData;
         if (!this.data.monomers) this.data.monomers = [];
         if (!this.data.initiators) this.data.initiators = [];
         if (!this.data.agents) this.data.agents = [];
@@ -487,10 +478,10 @@ export class PolymerMetaEditorModal extends Modal {
 
         const metaGrid = contentEl.createDiv({ attr: { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;" }});
         
-        const addInput = (parent: HTMLElement, label: string, key: string) => {
+        const addInput = (parent: HTMLElement, label: string, key: 'code' | 'title' | 'target_mass_g' | 'target_dp') => {
             const wrap = parent.createDiv(); wrap.createDiv({ text: label, cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
-            const inp = wrap.createEl("input", { type: "text", value: this.data[key] || "", attr: { style: "width:100%;" } });
-            inp.onchange = (e: any) => this.data[key] = e.target.value;
+            const inp = wrap.createEl("input", { type: "text", value: String(this.data[key] || ""), attr: { style: "width:100%;" } });
+            inp.onchange = () => setField(this.data, 'root', 0, key, inp.value);
         };
         
         addInput(metaGrid, "Experiment Code", "code"); 
@@ -498,12 +489,12 @@ export class PolymerMetaEditorModal extends Modal {
         addInput(metaGrid, "Target Mass (g)", "target_mass_g");
         if (this.data.type !== 'formulation') addInput(metaGrid, "Target DP", "target_dp");
 
-        const renderChemRow = (item: any, type: string, idx: number) => {
+        const renderChemRow = (item: PolymerRow, type: PolymerList, idx: number) => {
             const row = contentEl.createDiv({ attr: { style: "background: var(--background-secondary-alt); padding: 12px; border-radius: 8px; margin-bottom: 12px; border: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 10px;" }});
             
             const topWrap = row.createDiv({ attr: { style: "display: flex; gap: 10px; align-items: center;" }});
             const nameInp = topWrap.createEl("input", { type: "text", value: item.name || "", attr: { placeholder: "Chemical Name", style: "width: 100%; font-weight: bold;" }});
-            nameInp.onchange = (e: any) => item.name = e.target.value;
+            nameInp.onchange = () => item.name = nameInp.value;
 
             const actionRow = row.createDiv({ attr: { style: "display: flex; gap: 6px; justify-content: flex-start; flex-wrap: wrap;" }});
             
@@ -523,11 +514,11 @@ export class PolymerMetaEditorModal extends Modal {
 
             const botRow = row.createDiv({ attr: { style: "display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: 8px; margin-top: 5px;" }});
             
-            const makeNumInp = (key: string, label: string) => {
+            const makeNumInp = (key: 'eq' | 'ratio_to_monomer' | 'phr', label: string) => {
                 const wrap = botRow.createDiv({ attr: { style: "display: flex; flex-direction: column;" }});
                 wrap.createSpan({ text: label, attr: { style: "font-size: 10px; color: var(--text-muted); margin-bottom: 2px; white-space: nowrap;" }});
-                const inp = wrap.createEl("input", { type: "number", value: item[key] !== undefined ? item[key] : "", attr: { style: "width: 100%; padding: 4px; box-sizing: border-box;" }});
-                inp.onchange = (e: any) => { const val = parseFloat(e.target.value.replace(/,/g, '.')); if (isNaN(val)) delete item[key]; else item[key] = val; this.render(); };
+                const inp = wrap.createEl("input", { type: "number", value: String(item[key] ?? ""), attr: { style: "width: 100%; padding: 4px; box-sizing: border-box;" }});
+                inp.onchange = () => { const val = parseFloat(inp.value.replace(/,/g, '.')); setField(item, 'root', 0, key, isNaN(val) ? undefined : val); this.render(); };
             };
             
             if (type === 'monomers') { makeNumInp('eq', 'Eq'); }
@@ -535,12 +526,12 @@ export class PolymerMetaEditorModal extends Modal {
             if (type === 'components') { makeNumInp('phr', 'PHR'); }
         };
 
-        const makeSection = (title: string, typeKey: string) => {
+        const makeSection = (title: string, typeKey: PolymerList) => {
             const h = contentEl.createDiv({ attr: { style: "display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; margin-top: 20px;" }});
             h.createEl("h3", { text: title, attr: { style: "margin: 0; font-size: 1.1em;" } });
             const btn = h.createEl("button", { text: "+ Add" });
-            btn.onclick = () => { this.data[typeKey].push({ name: "", smiles: "" }); this.render(); };
-            this.data[typeKey].forEach((x: any, idx: number) => renderChemRow(x, typeKey, idx));
+            btn.onclick = () => { this.data[typeKey].push({ name: "", smiles: "" } as PolymerRow); this.render(); };
+            this.data[typeKey].forEach((x, idx) => renderChemRow(x, typeKey, idx));
         };
 
         if (this.data.type === 'formulation') {

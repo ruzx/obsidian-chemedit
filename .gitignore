@@ -155,3 +155,7 @@ private/
 
 # built by GitHub Actions for each release
 main.js
+
+# report of the Obsidian check
+tools/obsidian-check/report.txt
+tools/obsidian-check/package-lock.json

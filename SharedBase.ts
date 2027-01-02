@@ -1,19 +1,25 @@
 // SharedBase.ts
-import { App, Modal, Notice, TFile, parseYaml, moment, normalizePath } from 'obsidian';
+import { App, Modal, Notice, TFile, TFolder, parseYaml, normalizePath } from 'obsidian';
 import { askOnline } from './universal/plugin/net';
 import { ChemDataEngine } from './ChemDataEngine';
-import { pubchemSmiles, setHtml } from './utils';
+import { pubchemSmiles, pubchemRow, textProps, setHtml } from './utils';
+import type { ElnData } from './elntypes';
+import { errMsg } from './universal/chem/util';
+import { fileStamp, isoDate } from './universal/plugin/dates';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class ChemDatabaseRenderer {
-    plugin: any;
+    plugin: ChemEditPlugin;
 
-    constructor(plugin: any) {
+    constructor(plugin: ChemEditPlugin) {
         this.plugin = plugin;
     }
 
-    async renderDatabase(source: string, el: HTMLElement, ctx: any) {
-        let config: any = {};
-        try { config = parseYaml(source); } catch  { config = { type: 'library', folder: '', layout: 'table' }; }
+    async renderDatabase(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
+        interface DbConfig { type?: string; folder?: string; path?: string; layout?: string }
+        let config: DbConfig;
+        try { config = (parseYaml(source) ?? {}) as DbConfig; } catch  { config = { type: 'library', folder: '', layout: 'table' }; }
 
         const folderPath = config.folder || config.path || "";
         const dbType = config.type || "library"; // "library", "inventory", "eln", "equipment"
@@ -25,7 +31,7 @@ export class ChemDatabaseRenderer {
         }
 
         const folder = this.plugin.app.vault.getAbstractFileByPath(folderPath);
-        if (!folder) {
+        if (!(folder instanceof TFolder)) {
             const errWrap = el.createDiv();
             errWrap.createSpan({ text: `Folder not found: ${folderPath}. `, cls: "color-text-error" });
             const createBtn = errWrap.createEl("button", { text: "Create Folder", attr: { style: "padding: 2px 8px; font-size: 11px;" }});
@@ -38,7 +44,7 @@ export class ChemDatabaseRenderer {
         }
 
         const wrapper = el.createDiv();
-        wrapper.setCssStyles({ border: "1px solid var(--background-modifier-border)", borderRadius: "8px", backgroundColor: "var(--background-primary)", overflow: "hidden", fontFamily: "var(--font-interface)", marginTop: "10px" });
+        wrapper.addClass("ce-k-wrapper14");
 
         // --- TOOLBAR ---
         const toolbar = wrapper.createDiv({ attr: { style: "display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); flex-wrap: wrap; gap: 10px;" }});
@@ -52,7 +58,7 @@ export class ChemDatabaseRenderer {
 
         const rightTools = toolbar.createDiv({ attr: { style: "display: flex; gap: 10px; align-items: center; flex-wrap: wrap;" }});
         
-        const activeSearchBadge = rightTools.createDiv({ attr: { style: "display: none; align-items: center; gap: 5px; background: var(--interactive-accent); color: var(--text-on-accent); padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;" }});
+        const activeSearchBadge = rightTools.createDiv({ cls: "ce-k-badge ce-hidden"});
         setHtml(activeSearchBadge, `<span>⬡ Substructure Active</span><button style="background:transparent; border:none; color:inherit; padding:0; height:auto; cursor:pointer;">✖</button>`);
         const clearBadgeBtn = activeSearchBadge.querySelector("button") as HTMLElement;
 
@@ -74,7 +80,7 @@ export class ChemDatabaseRenderer {
                 if (isSubstructActive && currentQuery) {
                     subMatch = ChemDataEngine.isSubstructureMatch(r.smiles, currentQuery);
                 }
-                r.el.setCssStyles({ display: (textMatch && subMatch) ? "" : "none" });
+                r.el.toggleClass('ce-hidden', !(textMatch && subMatch));
             });
         };
 
@@ -85,7 +91,7 @@ export class ChemDatabaseRenderer {
                     if (!query || query.trim() === "") return;
                     currentQuery = query;
                     isSubstructActive = true;
-                    activeSearchBadge.setCssStyles({ display: "flex" });
+                    activeSearchBadge.removeClass('ce-hidden');
                     applyFilters();
                 });
             };
@@ -93,7 +99,7 @@ export class ChemDatabaseRenderer {
         
         const addBtn = rightTools.createEl("button", { text: "➕ Add Item", cls: "mod-cta", attr: { style: "font-size: 12px; height: 28px;" }});
 
-        const files = (folder).children.filter((f: any) => f instanceof TFile && f.extension === 'md');
+        const files = folder.children.filter((f): f is TFile => f instanceof TFile && f.extension === 'md');
 
         // --- GRID LAYOUT ---
         if (layout === 'grid' || layout === 'cards') {
@@ -101,14 +107,14 @@ export class ChemDatabaseRenderer {
             
             for (const file of files) {
                 const cache = this.plugin.app.metadataCache.getFileCache(file);
-                const fm = cache?.frontmatter || {};
+                const fm = textProps(cache?.frontmatter);
                 const content = await this.plugin.app.vault.cachedRead(file);
                 let smiles = fm.smiles || this.extractSmilesFromContent(content);
                 
                 if (dbType === 'eln') {
                     const blockMatch = content.match(/```eln\s*\n([\s\S]*?)\n```/);
                     if (!blockMatch) continue;
-                    const elnData = parseYaml(blockMatch[1]);
+                    const elnData = parseYaml(blockMatch[1]) as ElnData;
                     const rctSmiles = elnData.reactants?.[0]?.smiles || "";
                     const prdSmiles = elnData.products?.[0]?.smiles || "";
                     smiles = prdSmiles || rctSmiles; 
@@ -119,9 +125,7 @@ export class ChemDatabaseRenderer {
                     smiles = ""; // Equipment doesn't need structures
                 } else if (!smiles) continue;
 
-                const card = gridContainer.createDiv({ attr: { style: "border: 1px solid var(--background-modifier-border); border-radius: 8px; overflow: hidden; background: var(--background-primary); cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; flex-direction: column;" }});
-                card.onmouseover = () => { card.setCssStyles({ transform: "translateY(-2px)", boxShadow: "0 6px 12px rgba(0,0,0,0.1)", borderColor: "var(--interactive-accent)" }); };
-                card.onmouseout = () => { card.setCssStyles({ transform: "translateY(0)", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", borderColor: "var(--background-modifier-border)" }); };
+                const card = gridContainer.createDiv({ cls: "ce-h7"});
                 card.onclick = () => this.plugin.app.workspace.getLeaf(false).openFile(file);
 
                 if (dbType !== 'equipment') {
@@ -139,7 +143,7 @@ export class ChemDatabaseRenderer {
                                 if (smiles.includes('>>')) previewEl = await this.plugin.renderMoleculeToPreview(smiles.split('>>')[1], 'smiles', false);
                             }
                             previewWrapper.empty();
-                            if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
+                            if (previewEl) { previewEl.addClass("ce-k-render-el"); previewWrapper.appendChild(previewEl); } 
                             else setHtml(previewWrapper, `<span class="color-text-muted">No structure</span>`);
                         } catch { previewWrapper.setText(`❌`); }
                         finally { this.plugin.settings.width = originalW; this.plugin.settings.height = originalH; }
@@ -183,17 +187,15 @@ export class ChemDatabaseRenderer {
 
             for (const file of files) {
                 const cache = this.plugin.app.metadataCache.getFileCache(file);
-                const fm = cache?.frontmatter || {};
+                const fm = textProps(cache?.frontmatter);
                 const content = await this.plugin.app.vault.cachedRead(file);
 
-                const row = tbody.createEl("tr", { attr: { style: "border-bottom: 1px solid var(--background-modifier-border-hover); transition: background 0.2s;" }});
-                row.onmouseover = () => row.setCssStyles({ backgroundColor: "var(--background-modifier-hover)" });
-                row.onmouseout = () => row.setCssStyles({ backgroundColor: "transparent" });
+                const row = tbody.createEl("tr", { cls: "ce-h8"});
 
                 let searchableText = file.basename;
 
                 // Inline Editing functionality
-                const createEditableCell = (value: string, yamlKey: string, fallback: string) => {
+                const createEditableCell = (value: string | undefined, yamlKey: string, fallback: string) => {
                     const td = row.createEl("td", { attr: { style: "padding: 10px; cursor: text; min-width: 80px;" }});
                     td.innerText = value || fallback;
                     td.onclick = (e) => {
@@ -201,14 +203,14 @@ export class ChemDatabaseRenderer {
                         if (td.querySelector('input')) return;
                         const input = createEl('input');
                         input.value = value || "";
-                        input.setCssStyles({ width: "100%", padding: "2px 4px" });
+                        input.addClass("ce-k-input6");
                         td.empty(); td.appendChild(input); input.focus();
 
                         const saveVal = async () => {
                             const newVal = input.value;
                             td.innerText = newVal || fallback;
-                            if (newVal !== value) {
-                                await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: any) => { frontmatter[yamlKey] = newVal; });
+                            if (newVal !== (value ?? "")) {
+                                await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { frontmatter[yamlKey] = newVal; });
                                 new Notice(`Updated ${yamlKey}`);
                             }
                         };
@@ -236,7 +238,7 @@ export class ChemDatabaseRenderer {
                     const toggleBtn = actionTd.createEl("button", { text: displayStatus === 'Available' ? "Book" : "Release", attr: { style: "font-size: 10px; padding: 2px 6px;" }});
                     toggleBtn.onclick = async () => {
                         const newStatus = displayStatus === 'Available' ? 'In Use' : 'Available';
-                        await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: any) => { frontmatter.status = newStatus; });
+                        await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { frontmatter.status = newStatus; });
                         void this.renderDatabase(source, el, ctx); 
                     };
             
@@ -263,10 +265,10 @@ export class ChemDatabaseRenderer {
                     checkoutBtn.onclick = async () => {
                         const newStatus = invStatus === 'Available' ? 'Checked Out' : 'Available';
                         const user = newStatus === 'Checked Out' ? "Current User" : ""; 
-                        await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: any) => { 
+                        await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { 
                             frontmatter.status = newStatus; 
                             frontmatter.checked_out_by = user;
-                            frontmatter.last_updated = moment().format("YYYY-MM-DD");
+                            frontmatter.last_updated = isoDate();
                         });
                         void this.renderDatabase(source, el, ctx);
                     };
@@ -281,7 +283,7 @@ export class ChemDatabaseRenderer {
                 } else if (dbType === 'eln') {
                     const blockMatch = content.match(/```eln\s*\n([\s\S]*?)\n```/);
                     if (!blockMatch) continue;
-                    const elnData = parseYaml(blockMatch[1]);
+                    const elnData = parseYaml(blockMatch[1]) as ElnData;
                     
                     const rctSmiles = elnData.reactants?.[0]?.smiles || "";
                     const prdSmiles = elnData.products?.[0]?.smiles || "";
@@ -330,7 +332,7 @@ export class ChemDatabaseRenderer {
         searchInput.addEventListener("input", () => applyFilters());
 
         clearBadgeBtn.onclick = () => {
-            isSubstructActive = false; currentQuery = ""; activeSearchBadge.setCssStyles({ display: "none" });
+            isSubstructActive = false; currentQuery = ""; activeSearchBadge.addClass('ce-hidden');
             applyFilters();
         };
 
@@ -348,7 +350,7 @@ export class ChemDatabaseRenderer {
     }
 
     async createEquipmentFile(folder: string, onComplete: () => void) {
-        const name = "New Equipment " + moment().format("HHmmss");
+        const name = "New Equipment " + fileStamp().slice(-6);
         const safeName = name.replace(/[\\/:"*?<>|]/g, '_');
         const content = `---
 tags: [equipment]
@@ -356,7 +358,7 @@ name: "${name}"
 location: "Unassigned"
 status: "Available"
 booked_by: ""
-last_maintenance: "${moment().format("YYYY-MM-DD")}"
+last_maintenance: "${isoDate()}"
 ---
 # ${name}
 **Operating Instructions / Notes:**
@@ -392,7 +394,7 @@ last_maintenance: "${moment().format("YYYY-MM-DD")}"
                 }
                 previewWrapper.empty();
                 if (previewEl) {
-                    previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' });
+                    previewEl.addClass("ce-k-render-el");
                     previewWrapper.appendChild(previewEl);
                 } else setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`);
             } catch { setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`); }
@@ -401,9 +403,9 @@ last_maintenance: "${moment().format("YYYY-MM-DD")}"
     }
 }
 
-export function addCompoundToLibrary(app: App, plugin: any, folder: string, onComplete: () => void, initialData: string = "") {
-    plugin.openKetcherModal(initialData, "smiles", async (smi: string) => {
-        let name = "Compound " + moment().format("HHmmss");
+export function addCompoundToLibrary(app: App, plugin: ChemEditPlugin, folder: string, onComplete: () => void, initialData: string = "") {
+    plugin.openKetcherModal(initialData, "smiles", (smi: string) => { void (async () => {
+        let name = "Compound " + fileStamp().slice(-6);
         let mw = 0; let formula = "";
         
         try {
@@ -413,8 +415,8 @@ export function addCompoundToLibrary(app: App, plugin: any, folder: string, onCo
             
             const res = plugin.settings.onlineLookup ? await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smi)}/property/Title/JSON`) : null;
             if (res?.status === 200) {
-                const props = res.json.PropertyTable.Properties[0];
-                name = props.Title || name;
+                const title = pubchemRow(res.json)?.Title;
+                if (typeof title === 'string' && title) name = title;
             }
         } catch { /* not needed here */ }
         
@@ -434,14 +436,14 @@ smiles: "${smi}"
         await app.vault.create(`${folder}/${safeName}.md`, content);
         new Notice("Added to Library Database!");
         onComplete();
-    });
+    })(); });
 }
 
 export class AddInventoryModal extends Modal {
-    plugin: any; folder: string; onComplete: () => void;
+    plugin: ChemEditPlugin; folder: string; onComplete: () => void;
     data = { name: "", smiles: "", mw: 0, formula: "", location: "", amount: "", supplier: "", cas: "", lot: "", expiration: "", purity: "" };
 
-    constructor(app: App, plugin: any, folder: string, onComplete: () => void) {
+    constructor(app: App, plugin: ChemEditPlugin, folder: string, onComplete: () => void) {
         super(app); this.plugin = plugin; this.folder = folder; this.onComplete = onComplete;
     }
 
@@ -451,16 +453,16 @@ export class AddInventoryModal extends Modal {
         
         const topRow = contentEl.createDiv({ attr: { style: "display:flex; gap: 10px; margin-bottom: 15px;" }});
         const nameInp = topRow.createEl("input", { type: "text", placeholder: "Chemical Name", attr: { style: "flex: 1;" }});
-        nameInp.onchange = (e: any) => this.data.name = e.target.value;
+        nameInp.onchange = () => this.data.name = nameInp.value;
         
         const autoBtn = topRow.createEl("button", { text: "🔍 Auto-Fill from Name" });
         autoBtn.onclick = () => this.autoFillFromName();
 
         const grid = contentEl.createDiv({ attr: { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;" }});
-        const addInput = (label: string, key: keyof typeof this.data) => {
+        const addInput = (label: string, key: Exclude<keyof typeof this.data, 'mw'>) => {
             const w = grid.createDiv(); w.createDiv({ text: label, cls: "color-text-muted", attr: { style: "font-size:12px;"}});
-            const i = w.createEl("input", { type: "text", value: this.data[key]?.toString(), attr: { style: "width:100%;" }});
-            i.onchange = (e: any) => (this.data as any)[key] = e.target.value;
+            const i = w.createEl("input", { type: "text", value: this.data[key], attr: { style: "width:100%;" }});
+            i.onchange = () => { this.data[key] = i.value; };
             return i;
         };
         
@@ -499,8 +501,8 @@ smiles: "${this.data.smiles}"
                 await this.plugin.app.vault.create(`${this.folder}/${safeName}.md`, content);
                 new Notice("Item added to inventory!");
                 this.onComplete(); this.close();
-            } catch (e: any) {
-                new Notice(`File creation failed: ${e.message}`);
+            } catch (e) {
+                new Notice(`File creation failed: ${errMsg(e)}`);
             }
         };
     }
@@ -511,10 +513,10 @@ smiles: "${this.data.smiles}"
         try {
             const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(this.data.name)}/property/IsomericSMILES,MolecularWeight,MolecularFormula/JSON`);
             if (res.status === 200) {
-                const props = res.json.PropertyTable.Properties[0];
+                const props = pubchemRow(res.json) as { MolecularWeight?: string | number; MolecularFormula?: string } | undefined;
                 this.data.smiles = pubchemSmiles(props);
-                this.data.mw = parseFloat(props.MolecularWeight);
-                this.data.formula = props.MolecularFormula;
+                this.data.mw = parseFloat(String(props?.MolecularWeight ?? ''));
+                this.data.formula = props?.MolecularFormula ?? '';
                 this.contentEl.empty(); this.onOpen(); 
                 new Notice("Auto-fill successful!");
             }
@@ -534,14 +536,10 @@ export class QrCodeModal extends Modal {
         this.file = file;
     }
 
-    async onOpen() {
+    onOpen() {
         const { contentEl } = this;
         contentEl.empty();
         
-        const vaultName = encodeURIComponent(this.app.vault.getName());
-        const filePath = encodeURIComponent(this.file.path);
-        const obsidianUri = `obsidian://open?vault=${vaultName}&file=${filePath}`;
-
         contentEl.createEl("h3", { text: "Print Sample Label", attr: { style: "text-align: center; margin-bottom: 5px;" }});
         contentEl.createEl("p", { text: this.file.basename, attr: { style: "text-align: center; color: var(--text-muted); font-size: 12px; margin-top: 0;" }});
 

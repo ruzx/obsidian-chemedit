@@ -9,6 +9,7 @@ import { shape3D } from "../chem/conformers";
 import { fileModels, FileModels, kind3D } from "../chem/coords3d";
 import { docFrom3D, serialize } from "../chem/index";
 import { errMsg } from "../chem/util";
+import { inSolvent, xtbArgs, xtbProblem } from "../chem/xtb";
 import { freePath, readDrawing } from "./vaultread";
 import { Model3DView } from "./view3d";
 import { look3D } from "./show3d";
@@ -53,6 +54,17 @@ export async function saveModel(plugin: ChemEditPlugin, m: Model3D, as: Save3D, 
     new Notice(`Saved ${file.path}. Show it in a note with ![[${file.name}]].${rough}`, 8000);
     return file;
   } catch (e) { new Notice(`Could not save: ${errMsg(e)}`, 8000); return null; }
+}
+
+/** The shape as a file for the free program xtb, with the command that calculates it in a solvent. The reader runs it; ChemEdit starts no other program. */
+export async function saveForXtb(plugin: ChemEditPlugin, m: Model3D, solvent: string, name: string): Promise<void> {
+  const why = xtbProblem(m);
+  if (why) { new Notice(why, 8000); return; }
+  const file = await saveModel(plugin, m, "xyz", `${name} ${inSolvent(solvent)}`.replace(/\s+/g, "-"));
+  if (!file) return;
+  const command = xtbArgs(`"${file.name}"`, m, solvent, "opt").concat("--namespace", `"${file.basename}"`).join(" ");
+  await navigator.clipboard.writeText(`xtb ${command}`);
+  new Notice(`The command for the program xtb is copied. Open a terminal in the folder of ${file.path} and paste it. The result is ${file.basename}.xtbopt.xyz in the same folder; ChemEdit opens it in 3D.`, 20000);
 }
 
 /** The shape in a structure file: its own coordinates, or the estimated shape of its drawing. */

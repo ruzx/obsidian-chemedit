@@ -2,9 +2,13 @@
 import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { openOnline } from './universal/plugin/net';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { errMsg } from './universal/chem/util';
+import { type BioData, typedValue, setField, type FieldValue } from './elntypes';
+import type ChemEditPlugin from './main';
+import type { MarkdownPostProcessorContext } from 'obsidian';
 
 export class BioCalculator {
-    static calculate(data: any) {
+    static calculate(data: BioData): BioData {
         if (!data.type) data.type = 'pcr';
 
         // 1. PCR
@@ -18,7 +22,7 @@ export class BioCalculator {
             let waterIdx = -1;
             let currentVol = 0;
 
-            data.components.forEach((c: any, i: number) => {
+            data.components.forEach((c, i: number) => {
                 const name = c.name?.toLowerCase() || '';
                 if (name.includes('water') || name.includes('h2o')) { waterIdx = i; return; }
 
@@ -45,7 +49,7 @@ export class BioCalculator {
         if (data.type === 'buffer') {
             if (!data.components) data.components = [];
             const volLiters = data.volume_L || 1.0;
-            data.components.forEach((c: any) => {
+            data.components.forEach((c) => {
                 if (c.target_M && c.mw) c.mass_g = c.target_M * volLiters * c.mw;
                 else if (c.target_mg_ml) c.mass_g = c.target_mg_ml * volLiters;
             });
@@ -75,7 +79,7 @@ export class BioCalculator {
             if (!data.samples) data.samples = [];
             let totalPoolVol = 0;
             const targetFmol = data.target_fmol_per_sample || 100; 
-            data.samples.forEach((s: any) => {
+            data.samples.forEach((s) => {
                 if (s.conc_ng_ul && s.length_bp) s.conc_nM = (s.conc_ng_ul * 1000000) / (s.length_bp * 660);
                 if (s.conc_nM > 0) {
                     s.pool_vol_ul = targetFmol / s.conc_nM;
@@ -89,7 +93,7 @@ export class BioCalculator {
         if (data.type === 'protein_quant') {
             if (!data.samples) data.samples = [];
             const pathLength = data.path_length_cm || 1.0;
-            data.samples.forEach((s: any) => {
+            data.samples.forEach((s) => {
                 if (s.A280 && s.ext_coeff) {
                     s.conc_M = s.A280 / (s.ext_coeff * pathLength);
                     s.conc_uM = s.conc_M * 1000000;
@@ -109,11 +113,11 @@ export class BioCalculator {
                 if (seq.length < 14) data.tm = (aCount + tCount) * 2 + (gCount + cCount) * 4;
                 else data.tm = 64.9 + 41 * (gCount + cCount - 16.4) / seq.length;
                 data.mw = (aCount * 313.2) + (tCount * 304.2) + (cCount * 289.2) + (gCount * 329.2) - 61.96;
-                const compMap: any = { 'A':'T', 'T':'A', 'U':'A', 'C':'G', 'G':'C' };
+                const compMap: Record<string, string> = { 'A':'T', 'T':'A', 'U':'A', 'C':'G', 'G':'C' };
                 data.rev_comp = seq.split('').reverse().map(base => compMap[base] || base).join('');
                 
                 // Fast Translation Frame 1
-                const codons: any = {
+                const codons: Record<string, string> = {
                     'ATA':'I', 'ATC':'I', 'ATT':'I', 'ATG':'M', 'ACA':'T', 'ACC':'T', 'ACG':'T', 'ACT':'T',
                     'AAC':'N', 'AAT':'N', 'AAA':'K', 'AAG':'K', 'AGC':'S', 'AGT':'S', 'AGA':'R', 'AGG':'R',
                     'CTA':'L', 'CTC':'L', 'CTG':'L', 'CTT':'L', 'CCA':'P', 'CCC':'P', 'CCG':'P', 'CCT':'P',
@@ -140,7 +144,7 @@ export class BioCalculator {
         if (data.type === 'protocol') {
             if (!data.steps) data.steps = [];
             let completed = 0;
-            data.steps.forEach((s: any) => { if (s.done) completed++; });
+            data.steps.forEach((s) => { if (s.done) completed++; });
             data.progress = data.steps.length > 0 ? (completed / data.steps.length) * 100 : 0;
         }
 
@@ -149,18 +153,18 @@ export class BioCalculator {
 }
 
 export class BioElnRenderer {
-    plugin: any;
-    constructor(plugin: any) { this.plugin = plugin; }
+    plugin: ChemEditPlugin;
+    constructor(plugin: ChemEditPlugin) { this.plugin = plugin; }
 
-    async renderBioBlock(source: string, el: HTMLElement, ctx: any) {
+    async renderBioBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
         
         const wrapper = el.createDiv();
         
         // Benchling-style Main Card
-        wrapper.setCssStyles({ position: "relative", border: "1px solid var(--background-modifier-border)", borderRadius: "12px", backgroundColor: "var(--background-primary)", padding: "24px", boxShadow: "0 2px 6px rgba(0, 0, 0, 0.03)", fontFamily: "var(--font-interface)", width: "100%", marginBottom: "15px" });
+        wrapper.addClass("ce-k-wrapper3");
 
         try {
-            let data = parseYaml(source);
+            let data = parseYaml(source) as BioData;
             if (!data) throw new Error("Empty YAML Data.");
             data = BioCalculator.calculate(data);
 
@@ -180,20 +184,20 @@ export class BioElnRenderer {
             </div>`;
 
             // Inline Editing Helpers 
-            const formatNum = (num: any, decimals: number = 2) => {
+            const formatNum = (num: unknown, decimals: number = 2) => {
                 const n = Number(num);
                 if (isNaN(n) || n === 0) return '-';
                 if (n > 1000000 || (n < 0.001 && n > 0)) return n.toExponential(decimals);
                 return (n % 1 === 0) ? n.toString() : n.toFixed(decimals);
             };
 
-            const makeEditableTd = (type: string, i: number, key: string, val: any, inputType: 'number'|'text'|'string' = 'number', customHtml?: string, extraStyle="") => {
+            const makeEditableTd = (type: string, i: number, key: string, val: FieldValue, inputType: 'number'|'text'|'string' = 'number', customHtml?: string, extraStyle="") => {
                 let cellHtml = customHtml !== undefined ? customHtml : (inputType === 'number' ? formatNum(val) : (val||'-'));
                 let rawValAttr = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<td class="bio-editable" data-type="${type}" data-idx="${i}" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawValAttr}" title="Double-click to edit" style="padding: 12px 10px; cursor: text; border-bottom: 1px solid ${bdColor}; ${extraStyle}">${cellHtml}</td>`;
             };
 
-            const makeEditableRoot = (key: string, val: any, inputType = 'number') => {
+            const makeEditableRoot = (key: string, val: FieldValue, inputType = 'number') => {
                 const displayVal = val !== undefined ? (inputType==='number' ? formatNum(val) : val) : '-';
                 const rawVal = val !== undefined && val !== null ? String(val).replace(/"/g, '&quot;') : "";
                 return `<span class="bio-editable" data-type="root" data-key="${key}" data-input-type="${inputType}" data-raw-value="${rawVal}" title="Double-click to edit" style="cursor: text; border-bottom: 2px dotted ${greenColor}; font-weight: 700; color: var(--text-normal); padding: 0 2px;">${displayVal}</span>`;
@@ -223,7 +227,7 @@ export class BioElnRenderer {
                         <th style="padding: 10px; border-bottom: 1px solid ${bdColor}; font-weight: 700; color: ${greenColor};">Master Mix (µL)</th>
                     </tr>`;
                 
-                data.components.forEach((c: any, i: number) => {
+                data.components.forEach((c, i: number) => {
                     const isSeparate = c.add_to_mm_separately ? `<span style="font-size:9px; color:var(--text-warning); border:1px solid var(--text-warning); padding:2px 4px; border-radius:4px; margin-left:6px;">ADD SEP</span>` : '';
                     html += `<tr>
                         ${makeEditableTd('components', i, 'name', c.name, 'text', (c.name||'') + isSeparate, "font-weight:600; color:var(--text-normal);")}
@@ -255,7 +259,7 @@ export class BioElnRenderer {
                         <th style="padding: 10px; border-bottom: 1px solid ${bdColor}; font-weight: 700; color: ${greenColor};">Mass to Weigh (g)</th>
                     </tr>`;
                 
-                data.components.forEach((c: any, i: number) => {
+                data.components.forEach((c, i: number) => {
                     const concStr = c.target_M ? `${c.target_M} M` : (c.target_mg_ml ? `${c.target_mg_ml} mg/mL` : '-');
                     html += `<tr>
                         ${makeEditableTd('components', i, 'name', c.name, 'text', c.name, "font-weight:600; color:var(--text-normal);")}
@@ -321,7 +325,7 @@ export class BioElnRenderer {
                         <th style="padding: 10px; border-bottom: 1px solid ${bdColor}; font-weight: 700; color: ${greenColor};">Vol to Pool (µL)</th>
                     </tr>`;
                 
-                data.samples.forEach((s: any, i: number) => {
+                data.samples.forEach((s, i: number) => {
                     html += `<tr>
                         ${makeEditableTd('samples', i, 'name', s.name, 'text', s.name, "font-weight:600; color:var(--text-normal);")}
                         ${makeEditableTd('samples', i, 'length_bp', s.length_bp, 'number')}
@@ -354,7 +358,7 @@ export class BioElnRenderer {
                         <th style="padding: 10px; border-bottom: 1px solid ${bdColor}; font-weight: 700; color: ${greenColor};">mg/mL</th>
                     </tr>`;
                 
-                data.samples.forEach((s: any, i: number) => {
+                data.samples.forEach((s, i: number) => {
                     const mwDisplay = s.mw ? (s.mw/1000).toFixed(1) : '-'; 
                     html += `<tr>
                         ${makeEditableTd('samples', i, 'name', s.name, 'text', s.name, "font-weight:600; color:var(--text-normal);")}
@@ -457,7 +461,7 @@ export class BioElnRenderer {
                 </div>`;
 
                 html += `<div style="display:flex; flex-direction:column; gap:10px;">`;
-                data.steps.forEach((s: any, i: number) => {
+                data.steps.forEach((s, i: number) => {
                     const isDone = s.done === true || s.done === "true";
                     const bg = isDone ? 'var(--background-secondary)' : 'var(--background-primary)';
                     const opacity = isDone ? '0.5' : '1';
@@ -512,7 +516,7 @@ export class BioElnRenderer {
                     input.type = inputType === 'text' || inputType === 'string' ? 'text' : 'number';
                     if (inputType === 'number') input.step = "any";
                     input.value = currentValText;
-                    (input).setCssStyles({ width: "100%", boxSizing: "border-box", padding: "4px 6px", border: `2px solid ${greenColor}`, borderRadius: "4px", background: "var(--background-primary)", fontSize: "inherit", fontWeight: "inherit", color: "var(--text-normal)" });
+                    input.addClass("ce-k-input2");
                     
                     target.appendChild(input); input.focus();
 
@@ -526,19 +530,10 @@ export class BioElnRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
-                                let valToSave: any = newValStr;
-                                if (inputType === 'number') { const num = parseFloat(newValStr); valToSave = isNaN(num) ? undefined : num; } 
-                                else { valToSave = newValStr === '' ? undefined : newValStr; }
+                                let yamlObj = parseYaml(blockText) as BioData;
+                                const valToSave = typedValue(newValStr, inputType);
 
-                                if (type === 'root') {
-                                    if (valToSave === undefined) delete yamlObj[key]; else yamlObj[key] = valToSave;
-                                } else {
-                                    if (!yamlObj[type!]) yamlObj[type!] = [];
-                                    if (!yamlObj[type!][idx]) yamlObj[type!][idx] = {};
-                                    if (valToSave === undefined) delete yamlObj[type!][idx][key];
-                                    else yamlObj[type!][idx][key] = valToSave;
-                                }
+                                setField(yamlObj, type, idx, key, valToSave);
                                 
                                 yamlObj = BioCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
@@ -569,7 +564,7 @@ export class BioElnRenderer {
                             if (!sameBlock(view, ctx, info)) return;
                             const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
                             try {
-                                let yamlObj = parseYaml(blockText);
+                                let yamlObj = parseYaml(blockText) as BioData;
                                 yamlObj.steps[idx].done = !currentState;
                                 yamlObj = BioCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
@@ -582,13 +577,11 @@ export class BioElnRenderer {
 
             // Action Bar for Biologists
             const actionBar = wrapper.createDiv();
-            (actionBar).setCssStyles({ position: "absolute", top: "15px", right: "15px", display: "flex", gap: "8px", zIndex: "10" });
+            actionBar.addClass("ce-k-action-bar");
             
             const createActionBarBtn = (text: string, onClick: () => void) => {
                 const btn = actionBar.createDiv();
-                setHtml(btn, text); btn.setCssStyles({ cursor: "pointer", fontSize: "11px", padding: "4px 10px", fontWeight: "600", backgroundColor: "transparent", border: "1px solid var(--background-modifier-border)", color: "var(--text-muted)", borderRadius: "4px" });
-                btn.onmouseover = () => { btn.setCssStyles({ borderColor: greenColor, color: greenColor }); };
-                btn.onmouseout = () => { btn.setCssStyles({ borderColor: "var(--background-modifier-border)", color: "var(--text-muted)" }); };
+                setHtml(btn, text); btn.addClass("ce-k-btn");
                 btn.onclick = onClick; return btn;
             };
 
@@ -607,19 +600,19 @@ export class BioElnRenderer {
                 let txt = "";
                 if (data.type === 'pcr') {
                     txt = "Component\tStock\tFinal\t1x (uL)\tMM (uL)\n";
-                    data.components.forEach((c:any) => txt += `${c.name||'-'}\t${c.stock||'-'}\t${c.final||'-'}\t${c.volume_ul?.toFixed(2)||'-'}\t${c.mm_volume_ul?.toFixed(1)||'-'}\n`);
+                    data.components.forEach((c) => txt += `${c.name||'-'}\t${c.stock||'-'}\t${c.final||'-'}\t${c.volume_ul?.toFixed(2)||'-'}\t${c.mm_volume_ul?.toFixed(1)||'-'}\n`);
                 } else if (data.type === 'buffer') {
                     txt = "Component\tTarget Conc\tMass (g)\n";
-                    data.components.forEach((c:any) => txt += `${c.name||'-'}\t${c.target_M ? c.target_M+' M' : (c.target_mg_ml ? c.target_mg_ml+' mg/mL' : '-')}\t${c.mass_g?.toFixed(3)||'-'}\n`);
+                    data.components.forEach((c) => txt += `${c.name||'-'}\t${c.target_M ? c.target_M+' M' : (c.target_mg_ml ? c.target_mg_ml+' mg/mL' : '-')}\t${c.mass_g?.toFixed(3)||'-'}\n`);
                 } else if (data.type === 'ngs_pooling') {
                     txt = "Sample\tLength (bp)\tConc (ng/uL)\tMolarity (nM)\tVol to Pool (uL)\n";
-                    data.samples.forEach((s:any) => txt += `${s.name||'-'}\t${s.length_bp||'-'}\t${s.conc_ng_ul||'-'}\t${s.conc_nM?.toFixed(2)||'-'}\t${s.pool_vol_ul?.toFixed(2)||'-'}\n`);
+                    data.samples.forEach((s) => txt += `${s.name||'-'}\t${s.length_bp||'-'}\t${s.conc_ng_ul||'-'}\t${s.conc_nM?.toFixed(2)||'-'}\t${s.pool_vol_ul?.toFixed(2)||'-'}\n`);
                 } else if (data.type === 'protein_quant') {
                     txt = "Protein\tA280\tConc (uM)\tConc (mg/mL)\n";
-                    data.samples.forEach((s:any) => txt += `${s.name||'-'}\t${s.A280||'-'}\t${s.conc_uM?.toFixed(2)||'-'}\t${s.conc_mg_ml?.toFixed(2)||'-'}\n`);
+                    data.samples.forEach((s) => txt += `${s.name||'-'}\t${s.A280||'-'}\t${s.conc_uM?.toFixed(2)||'-'}\t${s.conc_mg_ml?.toFixed(2)||'-'}\n`);
                 } else if (data.type === 'protocol') {
                     txt = `Protocol: ${data.title}\n`;
-                    data.steps.forEach((s:any, i:number) => txt += `${i+1}. [${s.done ? 'x' : ' '}] ${s.text}\n`);
+                    data.steps.forEach((s, i:number) => txt += `${i+1}. [${s.done ? 'x' : ' '}] ${s.text}\n`);
                 }
                 void navigator.clipboard.writeText(txt);
                 new Notice("Copied to clipboard!");
@@ -627,8 +620,8 @@ export class BioElnRenderer {
 
             return wrapper;
 
-        } catch (err: any) {
-            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Bio ELN Error:</b><br>${err.message}</div>`);
+        } catch (err) {
+            setHtml(wrapper, `<div style="padding: 20px; color: var(--text-error); background: var(--background-secondary); border-radius: 8px;"><b>Bio ELN Error:</b><br>${errMsg(err)}</div>`);
             return wrapper;
         }
     }

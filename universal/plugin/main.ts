@@ -10,13 +10,13 @@ export interface UniSettings {
   bondLength: number; colorAtoms: boolean; maxWidth: number; maxHeight: number; pngScale: number;
   elnFolder: string; elnPrefix: string; elnSections: string; elnMediaFolder: string; photoMaxPx: number;
   elnTemplate: "classic" | "electro" | "legacy"; userName: string; labFolders: Record<string, string>; charMetrics: string;
-  elnFolderNotes: boolean; elnInboxFolder: string; elnInboxAuto: boolean; journalStyle: string; labFeaturesOpen?: boolean;
+  elnFolderNotes: boolean; elnInboxFolder: string; elnInboxAuto: boolean; calcFolder: string; journalStyle: string; labFeaturesOpen?: boolean;
   plan: { skin: string; edges: string; density: string; formula: string; layout: string };
   lastSystem?: { phase: string; a: string; b: string; ratio: string; additive: string };
   simpleMode: boolean;
   inlineSmilesPrefix: string;
   model3dStyle: "ball" | "stick" | "space" | "wire"; model3dHydrogens: boolean; model3dHeight: number; model3dColours: "soft" | "cpk";
-  optimize3d: boolean; xtbPath: string; xtbSolvent: string; files3d: "auto" | "never";
+  optimize3d: boolean; files3d: "auto" | "never";
   [k: string]: unknown;
 }
 

@@ -738,9 +738,8 @@ export function wmfBitmap(hex: string): string | null {
   bmp.set(best, 14);
   let bin = "";
   for (let i = 0; i < bmp.length; i += 0x8000) bin += String.fromCharCode(...bmp.subarray(i, i + 0x8000));
-  const g = window as unknown as { btoa?: (s: string) => string; Buffer?: { from(b: Uint8Array): { toString(e: string): string } } };
-  const b64 = g.btoa ? g.btoa(bin) : g.Buffer ? g.Buffer.from(bmp).toString("base64") : "";
-  if (!b64) return null;
+  if (typeof btoa !== "function") return null;
+  const b64 = btoa(bin);
   return "data:image/bmp;base64," + b64;
 }
 

@@ -3,6 +3,7 @@
 import type { MiniSpectrum } from "./jcamp";
 import { readSpectra } from "./spectra";
 import { readXlsx, readDelimited, toTsv, type Sheet } from "./xlsx";
+import { setStyles, htmlEl } from "../render/dom";
 
 export type AttachKind = "spectrum" | "table" | "image" | "pdf" | "file";
 export function attachKind(name: string): AttachKind {
@@ -27,19 +28,18 @@ export interface AttachActions {
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
-  const e = createEl(tag);
-  if (cls) e.className = cls;
+  const e = htmlEl(activeDocument, tag, cls);
   if (text !== undefined) e.textContent = text;
   return e;
 };
-const btn = (label: string, title: string, fn: () => void) => { const b = el("button", "ce-att-btn", label); b.title = title; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(); }; return b; };
+const btn = (label: string, title: string, fn: () => void | Promise<void>) => { const b = el("button", "ce-att-btn", label); b.title = title; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); void fn(); }; return b; };
 const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 /** Render one attachment into `host`. `data` is the file's bytes. */
 export async function renderAttachment(host: HTMLElement, name: string, data: ArrayBuffer, actions: AttachActions = {}, opts: { height?: number; width?: number; caption?: string } = {}) {
   host.replaceChildren();
   const box = el("div", "ce-att");
-  if (opts.width) { box.classList.add("ce-att-sized"); box.style.setProperty("width", opts.width + "px"); }
+  if (opts.width) { setStyles(box, { width: opts.width + "px" }); box.classList.add("has-width"); }
   const head = el("div", "ce-att-head");
   const kind = attachKind(name);
   const icon = { spectrum: "📈", table: "📊", image: "🖼", pdf: "📄", file: "📎" }[kind];
@@ -68,11 +68,11 @@ export async function renderAttachment(host: HTMLElement, name: string, data: Ar
       show(0);
       body.append(tabs, plot);
       box.append(info);
-      tools.append(btn("Copy XY", "Copy the data points (x, y) for Excel", () => { void (async () => {
+      tools.append(btn("Copy XY", "Copy the data points (x, y) for Excel", async () => {
         const n = s.x.length, lines: string[] = [];
         for (let i = 0; i < n; i++) lines.push(`${s.x[i]}\t${s.y[i]}`);
         await navigator.clipboard.writeText(lines.join("\n")); actions.copied?.(`Copied ${n} points`);
-      })(); }));
+      }));
       if (actions.openSpectrum) tools.append(btn("Open in Spectra", "Open in the spectrum viewer (peak picking, integration)", actions.openSpectrum));
     } else if (kind === "table") {
       const ext = name.toLowerCase().split(".").pop();
@@ -85,7 +85,7 @@ export async function renderAttachment(host: HTMLElement, name: string, data: Ar
       if (actions.annotate) tools.append(btn("Annotate", "Draw arrows, circles and text on a copy of the image", actions.annotate));
     } else if (kind === "pdf") {
       const url = URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
-      const fr = el("iframe", "ce-att-pdf"); fr.src = url; fr.style.height = (opts.height ?? 480) + "px";
+      const fr = el("iframe", "ce-att-pdf"); fr.src = url; setStyles(fr, { height: (opts.height ?? 480) + "px" });
       body.append(fr);
     } else {
       body.append(el("div", "ce-att-file", "Attached file. Use Open to view it in its program."));
@@ -102,7 +102,7 @@ function tableView(sheets: Sheet[], tools: HTMLElement, actions: AttachActions, 
   const wrap = el("div", "ce-att-tablewrap");
   let cur = 0;
   const tabs = el("div", "ce-att-tabs");
-  const scroller = el("div", "ce-att-scroll"); scroller.style.maxHeight = height + "px";
+  const scroller = el("div", "ce-att-scroll"); setStyles(scroller, { maxHeight: height + "px" });
   const draw = () => {
     tabs.querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", i === cur));
     const rows = sheets[cur]?.rows ?? [];
@@ -122,9 +122,9 @@ function tableView(sheets: Sheet[], tools: HTMLElement, actions: AttachActions, 
     if (!rows.length) scroller.append(el("div", "ce-att-file", "This sheet is empty."));
   };
   if (sheets.length > 1) sheets.forEach((s, i) => { const b = el("button", "", s.name); b.onclick = () => { cur = i; draw(); }; tabs.append(b); });
-  tools.append(btn("Copy table", "Copy this sheet; it pastes into Excel as cells", () => { void (async () => {
+  tools.append(btn("Copy table", "Copy this sheet; it pastes into Excel as cells", async () => {
     await navigator.clipboard.writeText(toTsv(sheets[cur]?.rows ?? [])); actions.copied?.("Table copied");
-  })(); }));
+  }));
   wrap.append(tabs, scroller);
   draw();
   return wrap;
@@ -152,11 +152,11 @@ export function plotSpectrum(s: MiniSpectrum, height = 260): HTMLElement {
   const full: [number, number] = [xmin, xmax];
   let view: [number, number] = [...full];
   const wrap = el("div", "ce-att-plot");
-  const svg = document.createElementNS(SVGNS, "svg");
+  const svg = activeDocument.createElementNS(SVGNS, "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("class", "ce-att-svg");
   wrap.append(svg);
-  const mk = (tag: string, attrs: Record<string, string | number>, parent: Element = svg) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, String(attrs[k])); parent.append(e); return e; };
+  const mk = (tag: string, attrs: Record<string, string | number>, parent: Element = svg) => { const e = activeDocument.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, String(attrs[k])); parent.append(e); return e; };
   const draw = () => {
     svg.replaceChildren();
     const [a, b] = view;
@@ -209,12 +209,11 @@ export function plotSpectrum(s: MiniSpectrum, height = 260): HTMLElement {
   svg.addEventListener("pointermove", (e) => {
     if (x0 === null) return;
     const r = wrap.getBoundingClientRect();
-    band.classList.add("is-active");
-    band.style.left = Math.min(x0, e.clientX) - r.left + "px";
-    band.style.width = Math.abs(e.clientX - x0) + "px";
+    band.classList.add("is-on");
+    setStyles(band, { left: Math.min(x0, e.clientX) - r.left + "px", width: Math.abs(e.clientX - x0) + "px" });
   });
   svg.addEventListener("pointerup", (e) => {
-    band.classList.remove("is-active");
+    band.classList.remove("is-on");
     if (x0 !== null && Math.abs(e.clientX - x0) > 6) {
       const p = toData(x0), q = toData(e.clientX);
       view = [Math.min(p, q), Math.max(p, q)];
@@ -227,5 +226,3 @@ export function plotSpectrum(s: MiniSpectrum, height = 260): HTMLElement {
   return wrap;
 }
 
-// ---------------------------------------------------------------- styles (works with the app's and Obsidian's theme variables)
-// Styles for attachments are in plugin-styles.css.

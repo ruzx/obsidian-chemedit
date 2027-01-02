@@ -1,0 +1,12 @@
+{
+  "name": "obsidian-check",
+  "private": true,
+  "type": "module",
+  "description": "Checks an Obsidian plugin like the community website, a little stricter",
+  "dependencies": {
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.79.0"
+  }
+}

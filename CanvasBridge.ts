@@ -1,18 +1,23 @@
 // CanvasBridge.ts
-import { Notice, TFile, ItemView, setIcon, moment } from 'obsidian';
+import { Notice, TFile, ItemView, setIcon } from 'obsidian';
 import { askOnline, openOnline } from './universal/plugin/net';
 import type ChemEditPlugin from './main';
 import { extractDataFromSvg } from './main';
-import { saveStructureFile } from './ChemDrawFiles';
+import { editStructureCopy, saveStructureFile } from './ChemDrawFiles';
 import { calculateMwOffline } from './SharedEln';
 import { placeOnCanvas } from './universal/plugin/canvasplace';
+import { fileStamp } from './universal/plugin/dates';
+import { canvasMenu3D, show3DOnCanvas } from './universal/plugin/canvas3d';
+import { canvasOf, iupacOf, type CanvasNode } from './universal/plugin/bridges/types';
+import { fileModels } from './universal/chem/coords3d';
 
 export function initCanvasBridge(plugin: ChemEditPlugin) {
     plugin.registerEvent(plugin.app.workspace.on('layout-change', () => injectCanvasUI(plugin)));
     plugin.registerEvent(plugin.app.workspace.on('active-leaf-change', () => injectCanvasUI(plugin)));
+    canvasMenu3D(plugin.uni);
     plugin.app.workspace.onLayoutReady(() => window.setTimeout(() => injectCanvasUI(plugin), 1000));
     // Remove injected toolbars when the plugin is disabled
-    plugin.register(() => document.querySelectorAll('.chemedit-canvas-tools').forEach(el => el.remove()));
+    plugin.register(() => activeDocument.querySelectorAll('.chemedit-canvas-tools').forEach(el => el.remove()));
 }
 
 function injectCanvasUI(plugin: ChemEditPlugin) {
@@ -23,54 +28,25 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
     const canvasUI = container.querySelector('.canvas-wrapper') || container;
     if (!canvasUI) return;
 
-    let toolsContainer = container.querySelector('.chemedit-canvas-tools') as HTMLElement;
+    let toolsContainer = container.querySelector<HTMLElement>('.chemedit-canvas-tools');
     if (!toolsContainer) {
-        toolsContainer = createDiv();
-        toolsContainer.className = 'chemedit-canvas-tools';
-        
-        // POSITIONING: Top Left, perfectly clear of native Canvas tools
-        (toolsContainer).setCssStyles({
-            position: 'absolute',
-            top: '70px',
-            left: '16px',
-            zIndex: '100',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            padding: '6px',
-            backgroundColor: 'var(--background-primary)',
-            borderRadius: '8px',
-            border: '1px solid var(--background-modifier-border)',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-        });
-        canvasUI.appendChild(toolsContainer);
+        const tools = createDiv({ cls: 'chemedit-canvas-tools ce-bridge-tools' });
+        toolsContainer = tools;
+        canvasUI.appendChild(tools);
 
         const createBtn = (iconName: string, title: string, isMain: boolean, onClick: () => void) => {
-            const btn = createEl('button');
+            const btn = createEl('button', { cls: isMain ? 'ce-bridge-btn is-main' : 'ce-bridge-btn' });
             btn.title = title;
             setIcon(btn, iconName);
-            
-            const size = isMain ? '38px' : '32px';
-            const iconColor = isMain ? 'var(--text-normal)' : 'var(--text-muted)';
-            const bgColor = isMain ? 'var(--background-modifier-active-hover)' : 'transparent';
-
-            (btn).setCssStyles({
-                width: size, height: size, padding: '6px', borderRadius: '6px',
-                backgroundColor: bgColor, color: iconColor, border: '1px solid transparent',
-                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s'
-            });
-
-            btn.onmouseover = () => { 
-                btn.setCssStyles({ color: "var(--text-normal)", backgroundColor: "var(--background-modifier-hover)", borderColor: "var(--background-modifier-border)" });
-            };
-            btn.onmouseout = () => { 
-                btn.setCssStyles({ color: iconColor, backgroundColor: bgColor, borderColor: "transparent" });
-            };
             btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onClick(); };
-            toolsContainer.appendChild(btn);
+            tools.appendChild(btn);
         };
 
         createBtn("hexagon", "Draw Structure (Select text like 'Aspirin' first to auto-convert)", true, () => void handleCanvasAction(plugin, view, 'draw'));
+        createBtn("box", "Show in 3D: a card beside the selected structure, or draw a new one", false, () => {
+            const canvas = canvasOf(view);
+            if (canvas) void show3DOnCanvas(plugin.uni, canvas, Array.from(canvas.selection));
+        });
         createBtn("info", "Extract Properties & IUPAC Name", false, () => void handleCanvasAction(plugin, view, 'props'));
         createBtn("copy", "Copy SMILES to Clipboard", false, () => void handleCanvasAction(plugin, view, 'copy'));
         createBtn("globe", "Search molecule on PubChem", false, () => void handleCanvasAction(plugin, view, 'web'));
@@ -79,13 +55,13 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
     if (!container.dataset.chemeditDblClick) {
         container.dataset.chemeditDblClick = "true";
         container.addEventListener('dblclick', (e) => {
-            const canvas = (view as any).canvas;
+            const canvas = canvasOf(view);
             if (!canvas) return;
             
             window.setTimeout(() => {
                 const selectedNodes = Array.from(canvas.selection);
                 if (selectedNodes.length === 1) {
-                    const node = selectedNodes[0] as any;
+                    const node = selectedNodes[0];
                     if (node.file) void handleCanvasAction(plugin, view, 'draw', true, node);
                 }
             }, 50);
@@ -102,11 +78,11 @@ function applyChemDrawStyle(svg: string): string {
     return polished;
 }
 
-async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType: 'draw'|'props'|'copy'|'web', isDblClick: boolean = false, targetNode: any = null) {
-    const canvas = view.canvas;
+async function handleCanvasAction(plugin: ChemEditPlugin, view: ItemView, actionType: 'draw'|'props'|'copy'|'web', isDblClick: boolean = false, targetNode: CanvasNode | null = null) {
+    const canvas = canvasOf(view);
     if (!canvas) { new Notice("Canvas API not found."); return; }
 
-    const selectedNodes = Array.from(canvas.selection) as any[];
+    const selectedNodes = Array.from(canvas.selection);
     let initialData = "";
     let tfile: TFile | null = null;
     let nodeToUpdate = targetNode;
@@ -133,8 +109,9 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
         }
     }
 
-    if (isEdit && nodeToUpdate && nodeToUpdate.file) {
-        tfile = nodeToUpdate.file as TFile;
+    const linked: unknown = nodeToUpdate?.file;
+    if (isEdit && linked instanceof TFile) {
+        tfile = linked;
         if (['svg', 'mol', 'cdxml'].includes(tfile.extension.toLowerCase())) {
             initialData = await plugin.app.vault.read(tfile);
             if (tfile.extension.toLowerCase() === 'svg') {
@@ -163,10 +140,10 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
         let iupac = "";
         if (plugin.settings.onlineLookup) try {
             const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
-            if (res.status === 200) iupac = res.json.PropertyTable.Properties[0].IUPACName;
+            if (res.status === 200) iupac = iupacOf(res.json);
         } catch { /* not needed here */ }
 
-        if (props && props.mw > 0) {
+        if (props && props.mw > 0 && nodeToUpdate) {
             const text = `${iupac ? `**Name:** ${iupac}\n` : ''}**Formula:** ${props.formula}\n**MW:** ${props.mw.toFixed(2)}`;
             canvas.createTextNode({
                 pos: { x: nodeToUpdate.x, y: nodeToUpdate.y + nodeToUpdate.height + 20 },
@@ -179,6 +156,11 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
     }
 
     if (actionType === 'draw') {
+        // a 3D file keeps its coordinates: its flat drawing is edited as a copy
+        if (isEdit && tfile && tfile.extension.toLowerCase() === 'mol' && fileModels(initialData, 'mol')) {
+            await editStructureCopy(plugin, tfile);
+            return;
+        }
         // a .mol or .cdxml file is saved in its own format, never as a picture
         const ext = isEdit && tfile ? tfile.extension.toLowerCase() : "svg";
         plugin.api.ketcher.openEditor(initialData, ext, (newData, isFile, newFormat) => { void (async () => {
@@ -187,7 +169,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
             if (isEdit && tfile && ext !== "svg") {
                 if (!(await saveStructureFile(plugin, tfile, newData, newFormat || ext))) return;
                 window.setTimeout(() => {
-                    if (typeof nodeToUpdate.render === 'function') nodeToUpdate.render();
+                    nodeToUpdate?.render?.();
                     canvas.requestSave();
                 }, 150);
                 new Notice("Structure Updated");
@@ -229,17 +211,17 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                 }
 
                 // FORCE OBSIDIAN CANVAS CACHE BUST
+                const shown = nodeToUpdate;
                 window.setTimeout(() => {
-                    if (nodeToUpdate.nodeEl) {
-                        const imgEls = nodeToUpdate.nodeEl.querySelectorAll('img');
-                        imgEls.forEach((img: HTMLImageElement) => {
+                    if (shown.nodeEl) {
+                        shown.nodeEl.querySelectorAll('img').forEach((img) => {
                             const currentSrc = img.getAttribute('src');
                             if (currentSrc) {
                                 img.setAttribute('src', currentSrc.split('?')[0] + '?_t=' + Date.now());
                             }
                         });
                     }
-                    if (typeof nodeToUpdate.render === 'function') nodeToUpdate.render();
+                    nodeToUpdate?.render?.();
                     canvas.requestSave();
                 }, 150);
 
@@ -252,7 +234,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                 if (savePath && !savePath.endsWith("/")) savePath += "/";
                 if (savePath && !plugin.app.vault.getAbstractFileByPath(savePath.slice(0,-1))) await plugin.app.vault.createFolder(savePath.slice(0,-1));
                 
-                const filename = `${savePath}Structure_${moment().format("YYYYMMDD_HHmmss")}.svg`;
+                const filename = `${savePath}Structure_${fileStamp()}.svg`;
                 const fileToEmbed = await plugin.app.vault.create(filename, newData);
                 
                 // Wait for Obsidian to register the file

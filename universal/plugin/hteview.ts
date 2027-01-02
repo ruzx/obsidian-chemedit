@@ -194,7 +194,7 @@ export class HteView {
   private plan(el: HTMLElement) {
     const d = this.d;
     this.checks(el);
-    if (d.notes) el.createDiv({ cls: "ce-hte-info", text: "📝 " + d.notes });
+    if (d.notes) el.createDiv({ cls: "ce-hte-info", text: "📝 " + str(d.notes) });
     const sec = (t: string, hint?: string) => { const s = el.createDiv({ cls: "ce-hte-sec" }); const h = s.createDiv({ cls: "ce-hte-sech" }); h.createSpan({ text: t }); if (hint) h.createSpan({ cls: "ce-hte-hint", text: hint }); return s; };
     // scale
     const s1 = sec("1 · Scale & format", "per well, relative to the limiting reagent");
@@ -295,7 +295,7 @@ export class HteView {
           this.chk(tr.createEl("td"), L, "solid", "solid");
         }
         const act = tr.createEl("td", { cls: "ce-hte-lacts" });
-        if (!f.param) { const pb2 = act.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Make it a system of several parts (e.g. Ni salt + ligand)" } }); setIcon(pb2, "layers"); pb2.onclick = () => { L.components = (L.components) ?? (L.mw || L.smiles ? [{ role: "part 1", name: L.name, mw: L.mw, smiles: L.smiles, eq: L.eq ?? f.eq }] : []); (L.components as HComp[]).push({ role: `part ${(L.components as HComp[]).length + 1}`, name: "", eq: f.eq ?? 0.1 }); this.save(); }; }
+        if (!f.param) { const pb2 = act.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Make it a system of several parts (e.g. Ni salt + ligand)" } }); setIcon(pb2, "layers"); pb2.onclick = () => { const comps: HComp[] = (L.components as HComp[] | undefined) ?? (L.mw || L.smiles ? [{ role: "part 1", name: L.name, mw: L.mw, smiles: L.smiles, eq: L.eq ?? f.eq }] : []); comps.push({ role: `part ${comps.length + 1}`, name: "", eq: f.eq ?? 0.1 }); L.components = comps; this.save(); }; }
         const x = act.createEl("button", { cls: "clickable-icon" }); setIcon(x, "x"); x.onclick = () => { f.levels.splice(li, 1); this.save(); };
         if (Array.isArray(L.components)) {
           (L.components as HComp[]).forEach((c, ci) => {
@@ -524,7 +524,7 @@ export class HteView {
         const y = runYield(d, r, tp);
         const yt = tr.createEl("td");
         if (a.method === "yield") this.inp(yt, ro, "yield", "%"); else yt.setText(y !== null ? y.toFixed(1) : "—");
-        if (y !== null) yt.setCssStyles({ background: heat(y), color: "#fff", fontWeight: "700" });
+        if (y !== null) { yt.setCssStyles({ background: heat(y) }); yt.addClass("is-heat"); }
       }
     }
     // main effects

@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "target": "ES2018",
+    "moduleResolution": "bundler",
+    "jsx": "react",
+    "strict": true,
+    "strictPropertyInitialization": false,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "lib": ["DOM", "DOM.Iterable", "ES2021"],
+    "resolveJsonModule": true
+  },
+  "include": ["universal/**/*.ts", "*.ts", "*.tsx"],
+  "exclude": ["node_modules", "backups", "txt", "txt1", "tests", "ignore", "main.js"]
+}

@@ -31,6 +31,7 @@ const DEFS: Record<string, Def> = {
   psi: { f: 6894.757293168, dim: d(-1, 1, -2) }, atm: { f: 101325, dim: d(-1, 1, -2) }, torr: { f: 101325 / 760, dim: d(-1, 1, -2) },
   rpm: { f: (2 * Math.PI) / 60, dim: d(0, 0, -1) }, deg: { f: Math.PI / 180, dim: d() },
   degC: { f: 1, dim: d(0, 0, 0, 0, 1), off: 273.15 }, degF: { f: 5 / 9, dim: d(0, 0, 0, 0, 1), off: 459.67 * (5 / 9) },
+  "%": { f: 0.01, dim: d() }, ppm: { f: 1e-6, dim: d() }, ppb: { f: 1e-9, dim: d() },
 };
 DEFS["ohm"] = DEFS["Ω"]; DEFS["Ohm"] = DEFS["Ω"]; DEFS["°C"] = DEFS.degC; DEFS["°F"] = DEFS.degF; DEFS["°"] = DEFS.deg; DEFS["Angstrom"] = DEFS["Å"];
 
@@ -60,7 +61,7 @@ function tokenize(src: string): Tok[] {
   for (const [k, v] of Object.entries(SUPER)) s = s.split(k).join(v);
   s = s.replace(/[·×⋅]/g, "*").replace(/−/g, "-");
   const out: Tok[] = [];
-  const re = /\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?)|([\p{L}°µ]+)|(.))/gyu;
+  const re = /\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?)|([\p{L}°µ]+|%)|(.))/gyu;
   let m: RegExpExecArray | null;
   while (re.lastIndex < s.length && (m = re.exec(s)) !== null) {
     if (m[1] !== undefined) out.push({ t: "num", s: m[1] });

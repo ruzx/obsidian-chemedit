@@ -2,7 +2,7 @@
 // The Universal modules expect a "plugin" object with settings, svgFor, openEditor, saveExport, … (see ./plugin/main.ts).
 // Here those are provided on top of the Ketcher plugin: settings are mapped onto the existing Ketcher settings
 // (so nothing has to be migrated), and structure editing opens the Ketcher editor.
-import { Notice, TFile, normalizePath } from "obsidian";
+import { Notice, TFile, normalizePath, type EventRef } from "obsidian";
 import type ChemEditPlugin from "../main";
 import { KetcherModal } from "../KetcherModal";
 import { parseAny, docToSmiles, serialize, docToNative } from "./chem/index";
@@ -27,8 +27,8 @@ const ALIAS: Record<string, string> = { elnFolder: "elnDirectory", elnMediaFolde
 export const UNI_DEFAULTS = {
   bondLength: 22, colorAtoms: true, maxWidth: 640, maxHeight: 420, photoMaxPx: 1600,
   elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", backupEvery: "off", backupFolder: "", stockLists: true, chemPaste: "auto",
-  model3dStyle: "ball", model3dHydrogens: true, model3dHeight: 300, model3dColours: "soft", optimize3d: true, xtbPath: "", xtbSolvent: "water", files3d: "auto",
-  charMetrics: "hnmr, cnmr, hrms, ir, mp",
+  model3dStyle: "ball", model3dHydrogens: true, model3dHeight: 300, model3dColours: "soft", optimize3d: true, files3d: "auto",
+  charMetrics: "hnmr, cnmr, hrms, ir, mp", calcFolder: "ChemEdit/Calculators",
   plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 } as const;
 
@@ -70,6 +70,8 @@ export function createUniHost(plugin: ChemEditPlugin): UniPlugin {
     repoUrl: "https://github.com/ruzx/obsidian-chemedit",
     get settings() { return settingsView(plugin.settings as unknown as Record<string, unknown>); },
     saveSettings: () => plugin.saveSettings(),
+    registerEvent: (e: EventRef) => plugin.registerEvent(e),
+    register: (cb: () => void) => plugin.register(cb),
 
     svgFor(doc: ChemDoc, o: { forFile?: boolean; withMeta?: boolean; maxHeight?: number; padding?: number } = {}): string {
       const s = plugin.settings;

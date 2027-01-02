@@ -21,8 +21,8 @@ export function takeStandardPhoto(callback: (buffer: ArrayBuffer, ext: string) =
     input.type = 'file'; 
     input.accept = 'image/*'; 
     input.capture = 'environment'; // Triggers native camera on mobile
-    input.onchange = async (e: any) => {
-        const file = e.target.files[0];
+    input.onchange = async () => {
+        const file = input.files?.[0];
         if (!file) return;
         const buffer = await file.arrayBuffer();
         const ext = file.type.split('/')[1] || 'jpeg';
@@ -31,18 +31,20 @@ export function takeStandardPhoto(callback: (buffer: ArrayBuffer, ext: string) =
     input.click();
 }
 
+export interface TlcSpot { x: number; y: number; rf: number }
+
 export class TlcModal extends Modal {
-    onSave: (pngData: ArrayBuffer, rfData: any[]) => void;
+    onSave: (pngData: ArrayBuffer, rfData: TlcSpot[]) => void;
     canvas: HTMLCanvasElement; 
     ctx: CanvasRenderingContext2D; 
     img: HTMLImageElement | null = null;
     
     baselineY: number = 0; 
     frontY: number = 0;
-    spots: {x: number, y: number, rf: number}[] = [];
+    spots: TlcSpot[] = [];
     draggingTarget: string | number | null = null;
 
-    constructor(app: App, onSave: (pngData: ArrayBuffer, rfData: any[]) => void) {
+    constructor(app: App, onSave: (pngData: ArrayBuffer, rfData: TlcSpot[]) => void) {
         super(app);
         this.onSave = onSave;
     }
@@ -52,7 +54,7 @@ export class TlcModal extends Modal {
         contentEl.empty();
         
         if (Platform.isMobile) { 
-            this.modalEl.setCssStyles({ width: "100vw", height: "100vh" }); 
+            this.modalEl.addClass("ce-k-modal-el2"); 
         }
 
         contentEl.createEl("h3", { text: "Digital TLC Calculator", attr: { style: "margin-top: 0; margin-bottom: 10px;" } });
@@ -68,7 +70,7 @@ export class TlcModal extends Modal {
         clearBtn.onclick = () => { this.spots = []; this.draw(); };
 
         const saveBtn = controls.createEl("button", { text: "Save", cls: "mod-cta", attr: {style:"margin-left:auto; padding: 4px 16px;"} });
-        saveBtn.setCssStyles({ display: "none" });
+        saveBtn.addClass('ce-hidden');
         saveBtn.onclick = () => this.exportAndSave();
 
         const instructions = contentEl.createDiv({ cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:10px; line-height: 1.3;"}});
@@ -77,11 +79,11 @@ export class TlcModal extends Modal {
         const canvasWrapper = contentEl.createDiv({ attr: {style: "width:100%; height:65vh; overflow:hidden; position:relative; background:#1e1e1e; border-radius:8px;"}});
         
         this.canvas = canvasWrapper.createEl("canvas");
-        this.canvas.setCssStyles({ width: "100%", height: "100%", objectFit: "contain", touchAction: "none" }); // Required for dragging on mobile
+        this.canvas.addClass("ce-k-canvas2"); // Required for dragging on mobile
         this.ctx = this.canvas.getContext("2d")!;
 
-        fileInput.onchange = (e: any) => {
-            const file = e.target.files[0]; 
+        fileInput.onchange = () => {
+            const file = fileInput.files?.[0];
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (event) => {
@@ -102,7 +104,7 @@ export class TlcModal extends Modal {
                     this.baselineY = this.canvas.height * 0.85; 
                     this.frontY = this.canvas.height * 0.15;
                     this.spots = []; 
-                    saveBtn.setCssStyles({ display: "block" }); 
+                    saveBtn.removeClass('ce-hidden'); 
                     this.draw();
                 };
                 this.img.src = event.target?.result as string;
