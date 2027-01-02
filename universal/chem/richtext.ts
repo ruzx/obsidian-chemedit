@@ -56,7 +56,7 @@ function autoFormula(text: string, style: Omit<Run, "t">, out: Run[], mode: Form
         else if (m[2]) push(out, /[A-Za-z)\]]/.test(core[m.index - 1] ?? "") ? { ...style, t: m[2], sub: true } : { ...style, t: m[2] });
         else push(out, { ...style, t: m[3] });
       }
-      if (isChg) push(out, { ...style, t: chg!.replace("-", "−"), sup: true });
+      if (isChg) push(out, { ...style, t: chg.replace("-", "−"), sup: true });
       push(out, { ...style, t: trail });
     } else if (core && (isFormula(core) || (isChg && /^[A-Z]/.test(core) && isFormula(core + "1")))) {
       push(out, { ...style, t: lead });
@@ -66,7 +66,7 @@ function autoFormula(text: string, style: Omit<Run, "t">, out: Run[], mode: Form
         else if (m[2]) push(out, { ...style, t: m[2], sub: true });
         else push(out, { ...style, t: m[3] });
       }
-      if (isChg) push(out, { ...style, t: chg!.replace("-", "−"), sup: true });
+      if (isChg) push(out, { ...style, t: chg.replace("-", "−"), sup: true });
       push(out, { ...style, t: trail });
     } else push(out, { ...style, t: part });
   }

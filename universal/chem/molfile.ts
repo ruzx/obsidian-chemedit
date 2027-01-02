@@ -1,6 +1,7 @@
 // MDL Molfile V2000 reader/writer (V3000 reader for atoms/bonds).
 
-import { BondStereo, ChemDoc, addAtom, addBond, bondOrderSum, buildGraph, emptyDoc, hydrogenCount } from "./model";
+import { VALENCES } from "./elements";
+import { Bond, BondStereo, ChemDoc, Graph, addAtom, addBond, buildGraph, emptyDoc, hydrogenCount } from "./model";
 import { kekulize } from "./smiles";
 
 const CHG_CODE: Record<number, number> = { 1: 3, 2: 2, 3: 1, [-1]: 5, [-2]: 6, [-3]: 7 };
@@ -24,14 +25,15 @@ export function writeMolfile(doc: ChemDoc, name = ""): string {
   for (const a of atoms) {
     // hydrogens that a reader could not guess go into the valence column (15 = none at all)
     const own = a.hCount !== undefined && a.el !== "*" && !a.radical && a.hCount !== hydrogenCount(g, { ...a, hCount: undefined });
-    const v = own ? bondOrderSum(g, a.id) + a.hCount! || 15 : 0;
+    const takes = a.el !== "*" && !a.radical && (VALENCES[a.el] ?? null) !== null && g.adj.get(a.id)!.some((x) => x.bond.disp === "dative" && x.bond.b === a.id);
+    const v = own || takes ? mdlValence(g, a.id) + hydrogenCount(g, a) || 15 : 0;
     const sym = a.el === "*" ? (a.label ? "R" : "*") : a.el;
     const chg = CHG_CODE[a.charge] ?? 0;
     lines.push(`${f(a.x * scale, 10)}${f(-a.y * scale, 10)}${f(0, 10)} ${sym.padEnd(3)} 0${i3(Math.abs(a.charge) <= 3 ? chg : 0)}  0  0  0${i3(v)}  0  0  0${i3(a.map ?? 0)}  0  0`);
   }
   for (const b of bonds) {
     const st = b.stereo === 1 ? 1 : b.stereo === 6 ? 6 : b.stereo === 4 ? 4 : 0;
-    lines.push(`${i3(idx.get(b.a)!)}${i3(idx.get(b.b)!)}${i3(b.order)}${i3(st)}`);
+    lines.push(`${i3(idx.get(b.a)!)}${i3(idx.get(b.b)!)}${i3(mdlType(b))}${i3(st)}`);
   }
   const charged = atoms.filter((a) => a.charge);
   for (let k = 0; k < charged.length; k += 8) {
@@ -92,8 +94,8 @@ export function parseMolfile(text: string): ChemDoc {
     const st = parseInt(l.slice(9, 12)) || 0;
     const stereo: BondStereo = st === 1 ? 1 : st === 6 ? 6 : st === 4 ? 4 : 0;
     const bond = addBond(doc, ids[a], ids[b], order === 4 ? 4 : order >= 1 && order <= 3 ? order : 1, stereo);
+    if (bond) setMdlLook(bond, order);
     if (order === 4) { aromatic.add(ids[a]); aromatic.add(ids[b]); }
-    void bond;
   }
   let chgSeen = false;
   for (let k = ci + 1 + nA + nB; k < lines.length; k++) {
@@ -123,7 +125,7 @@ export function parseMolfile(text: string): ChemDoc {
     // the valence column says how many hydrogens an unusual atom has, e.g. NaH
     const g = buildGraph(doc);
     for (const [id, v] of valence) {
-      const a = g.atomById.get(id)!, h = v - bondOrderSum(g, id);
+      const a = g.atomById.get(id)!, h = v - mdlValence(g, id);
       if (a.hCount === undefined && h >= 0 && h !== hydrogenCount(g, a)) a.hCount = h;
     }
   }
@@ -172,7 +174,8 @@ function parseV3000(lines: string[], doc: ChemDoc): ChemDoc {
         if (k === "CFG") stereo = v === "1" ? 1 : v === "3" ? 6 : v === "2" ? 4 : 0;
       }
       const A = idMap.get(a1)!, B = idMap.get(a2)!;
-      addBond(doc, A, B, order === 4 ? 4 : order, stereo);
+      const bond = addBond(doc, A, B, order >= 1 && order <= 4 ? order : 1, stereo);
+      if (bond) setMdlLook(bond, order);
       if (order === 4) { aromatic.add(A); aromatic.add(B); }
     }
   }
@@ -180,6 +183,17 @@ function parseV3000(lines: string[], doc: ChemDoc): ChemDoc {
   normaliseScale(doc);
   return doc;
 }
+
+/** Bond sum as other programs count it: a donor bond counts 1 for the atom that takes it. */
+function mdlValence(g: Graph, id: number): number {
+  let s = 0;
+  for (const { bond } of g.adj.get(id) ?? []) s += bond.order === 4 ? 1.5 : bond.disp === "dative" && bond.order === 1 ? (bond.b === id ? 1 : 0) : bond.disp === "hbond" && bond.order === 1 ? 0 : bond.order;
+  return Math.round(s);
+}
+
+/** MDL bond types 9 (donor bond, from the first atom to the second) and 10 (hydrogen bond). */
+export const mdlType = (b: Bond) => (b.order !== 1 ? b.order : b.disp === "dative" ? 9 : b.disp === "hbond" ? 10 : 1);
+export const setMdlLook = (b: Bond, type: number) => { if (type === 9) b.disp = "dative"; else if (type === 10) b.disp = "hbond"; };
 
 /** Scale coordinates so the median bond length is 1. */
 export function normaliseScale(doc: ChemDoc) {

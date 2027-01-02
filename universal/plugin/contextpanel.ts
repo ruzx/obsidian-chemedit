@@ -39,6 +39,9 @@ const SECTIONS: Array<{ id: string; title: string }> = [
   { id: "actions", title: "Actions" },
 ];
 
+/** Obsidian keeps this per device; the desktop app may not have it. */
+type DeviceStore = { loadLocalStorage?: (key: string) => unknown; saveLocalStorage?: (key: string, data: unknown) => void };
+
 export class ContextPanel {
   private exps: ExpInput[] | null = null;
   private graph: SynthGraph | null = null;
@@ -53,9 +56,9 @@ export class ContextPanel {
   }
 
   private readClosed(): string[] {
-    try { return JSON.parse(window.localStorage.getItem("ce.ctxClosed") ?? "[]") as string[]; } catch { return []; }
+    try { const v = (this.plugin.app as DeviceStore).loadLocalStorage?.("chemedit-context-closed"); return Array.isArray(v) ? v as string[] : []; } catch { return []; }
   }
-  private saveClosed() { try { window.localStorage.setItem("ce.ctxClosed", JSON.stringify([...this.closed])); } catch { /* private mode */ } }
+  private saveClosed() { try { (this.plugin.app as DeviceStore).saveLocalStorage?.("chemedit-context-closed", [...this.closed]); } catch { /* private mode */ } }
 
   /** the vault changed: forget what was read, the next show() reads again */
   invalidate() { this.exps = null; this.graph = null; this.shelfCache = null; }
@@ -135,7 +138,7 @@ export class ContextPanel {
     const folderFor = (id: string) => (this.plugin.settings.labFolders?.[id] ?? MODULES.find((m) => m.id === id)?.folder ?? "").replace(/\/$/, "");
     const dirs: Array<[string, Shelf["kind"], string]> = [[folderFor("inventory"), "Inventory", "inventory"], [folderFor("compounds"), "Library", "compound"]];
     for (const f of this.plugin.app.vault.getMarkdownFiles()) {
-      const fm = this.plugin.app.metadataCache.getFileCache(f)?.frontmatter as Record<string, unknown> | undefined;
+      const fm = this.plugin.app.metadataCache.getFileCache(f)?.frontmatter;
       if (!fm?.smiles) continue;
       const tags = (Array.isArray(fm.tags) ? (fm.tags as unknown[]).map(str) : str(fm.tags).split(/[\s,]+/)).map((t) => t.replace(/^#/, ""));
       for (const [dir, kind, tag] of dirs) {

@@ -1,5 +1,5 @@
 // MatrixEln.ts
-import { App, Notice, MarkdownView, parseYaml, stringifyYaml } from 'obsidian';
+import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class MatrixCalculator {
@@ -193,7 +193,7 @@ export class MatrixElnRenderer {
                     row += `\t${data.yields[i] !== null ? data.yields[i] : ''}`;
                     csv += row + '\n';
                 });
-                navigator.clipboard.writeText(csv);
+                void navigator.clipboard.writeText(csv);
                 new Notice("Excel-ready Data copied to clipboard!");
             });
 
@@ -205,7 +205,7 @@ export class MatrixElnRenderer {
                     row.push(data.yields[i] !== null ? data.yields[i] : '');
                     csv += row.join(',') + '\n';
                 });
-                navigator.clipboard.writeText(csv);
+                void navigator.clipboard.writeText(csv);
                 new Notice("Machine-Learning ready CSV copied to clipboard!");
             });
 
@@ -252,7 +252,7 @@ export class MatrixElnRenderer {
                                 
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) {}
+                            } catch  { /* not needed here */ }
                         }
                     };
 

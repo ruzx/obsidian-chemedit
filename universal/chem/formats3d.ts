@@ -3,91 +3,67 @@
 // 3D formats are converted to clean 2D drawings: bonds are perceived from covalent radii (if missing),
 // bond orders from valence/hydrogen deficit (when H are present) or bond lengths, then a fresh 2D layout.
 
-import { ChemDoc, emptyDoc, addAtom, addBond, buildGraph } from "./model";
+import { ChemDoc, emptyDoc, addAtom, addBond, buildGraph, hydrogenCount } from "./model";
+import { A3, B3, assignOrders, stereoFrom3D } from "./perceive3d";
+import { fileModels, perceiveBonds } from "./coords3d";
+import { kekulize } from "./smiles";
+import { findRings } from "./rings";
 import { parseXml, XNode, SdfRecord } from "./formats";
 import { layoutDoc } from "./layout";
-import { implicitHydrogens } from "./elements";
+import { implicitHydrogens, isElement } from "./elements";
 
-const COV: Record<string, number> = { H: 0.31, B: 0.84, C: 0.76, N: 0.71, O: 0.66, F: 0.57, Si: 1.11, P: 1.07, S: 1.05, Cl: 1.02, Br: 1.2, I: 1.39, Se: 1.2, Li: 1.28, Na: 1.66, K: 2.03, Mg: 1.41, Al: 1.21, Zn: 1.22, Cu: 1.32, Fe: 1.32, Pd: 1.39, Pt: 1.36, Sn: 1.39, Ni: 1.24, Co: 1.26, Ru: 1.46, Rh: 1.42, Ir: 1.41, Au: 1.36, Ag: 1.45, Hg: 1.32, Ti: 1.6, B_: 0.84 };
-const VAL: Record<string, number> = { H: 1, C: 4, N: 3, O: 2, S: 2, P: 3, B: 3, Si: 4, F: 1, Cl: 1, Br: 1, I: 1, Se: 2 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
-interface A3 { el: string; x: number; y: number; z: number; charge?: number }
-interface B3 { a: number; b: number; order: number }
-
-/** Build a 2D ChemDoc from 3D atoms (+ optional bonds). */
-export function docFrom3D(atoms: A3[], bonds: B3[] | null, opts: { keepH?: boolean } = {}): ChemDoc {
-  const n = atoms.length;
-  let bs: B3[] = bonds ? bonds.slice() : [];
-  if (!bonds) {
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      const a = atoms[i], b = atoms[j];
-      const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-      const lim = (COV[a.el] ?? 1.5) + (COV[b.el] ?? 1.5) + 0.45;
-      if (d > 0.4 && d < lim && !(a.el === "H" && b.el === "H")) bs.push({ a: i, b: j, order: 1 });
-    }
-    // H: keep only its nearest partner
-    const hb = new Map<number, B3>();
-    const dist = (x: B3) => { const p = atoms[x.a], q = atoms[x.b]; return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z); };
-    for (const x of bs) for (const h of [x.a, x.b]) if (atoms[h].el === "H") { const o = hb.get(h); if (!o || dist(x) < dist(o)) hb.set(h, x); }
-    bs = bs.filter((x) => [x.a, x.b].every((h) => atoms[h].el !== "H" || hb.get(h) === x));
-    assignOrders(atoms, bs);
-  }
-  const doc = emptyDoc();
-  const ids: number[] = [];
-  const drop = new Set<number>();
-  atoms.forEach((a, i) => {
-    if (a.el === "H" && !opts.keepH) {
-      const partner = bs.find((x) => x.a === i || x.b === i);
-      if (partner && atoms[partner.a === i ? partner.b : partner.a].el !== "H") { drop.add(i); ids.push(-1); return; }
-    }
-    ids.push(addAtom(doc, a.el, a.x, -a.y, { charge: a.charge ?? 0 }).id);
-  });
-  for (const b of bs) if (!drop.has(b.a) && !drop.has(b.b)) addBond(doc, ids[b.a], ids[b.b], Math.min(3, Math.max(1, b.order)));
-  layoutDoc(doc);
-  return doc;
+/** A Molfile with 3D coordinates as a drawing with wedges; null when it is flat, or holds things only the drawing reader keeps. */
+export function drawingOf3DMolfile(text: string): ChemDoc | null {
+  if (/^(M {2}(ISO|RAD|RGP)|A {2}|M {2}V30.*(MASS|RAD)=)/m.test(text)) return null;
+  try {
+    const m = fileModels(text, "mol")?.get(0);
+    return m && m.atoms.length <= 300 && m.atoms.every((a) => isElement(a.el)) ? docFrom3D(m.atoms, m.bonds) : null;
+  } catch { return null; }
 }
 
-/** Bond orders from hydrogen deficit (H present) or bond lengths (heavy atoms only). */
-function assignOrders(atoms: A3[], bs: B3[]) {
+/** Build a 2D ChemDoc from 3D atoms (+ optional bonds; an order of 1.5 is an aromatic bond). */
+export function docFrom3D(atoms: A3[], bonds: B3[] | null, opts: { keepH?: boolean } = {}): ChemDoc {
+  let bs: B3[] = bonds ?? [];
+  if (!bonds) {
+    bs = perceiveBonds(atoms.map((a) => ({ ...a, charge: a.charge ?? 0 })));
+    assignOrders(atoms, bs);
+  }
   const hasH = atoms.some((a) => a.el === "H");
-  const len = (b: B3) => { const p = atoms[b.a], q = atoms[b.b]; return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z); };
-  const sum = new Array(atoms.length).fill(0);
-  for (const b of bs) { sum[b.a] += b.order; sum[b.b] += b.order; }
-  const deficit = (i: number) => {
-    const v = VAL[atoms[i].el];
-    if (v === undefined) return 0;
-    if (hasH) return v - sum[i];
-    // heavy-atom only: assume unsaturation only where bonds are short (handled below)
-    return v - sum[i];
-  };
-  const short = (b: B3, f: number) => len(b) < f * ((COV[atoms[b.a].el] ?? 1) + (COV[atoms[b.b].el] ?? 1));
-  // candidate multiple bonds, shortest first
-  const cand = bs.filter((b) => (hasH ? VAL[atoms[b.a].el] !== undefined && VAL[atoms[b.b].el] !== undefined : short(b, 0.93))).sort((p, q) => len(p) / ((COV[atoms[p.a].el] ?? 1) + (COV[atoms[p.b].el] ?? 1)) - len(q) / ((COV[atoms[q.a].el] ?? 1) + (COV[atoms[q.b].el] ?? 1)));
-  // maximum matching of unsaturated atoms over candidate bonds (augmenting paths) → double bonds
-  const inc = new Map<number, B3[]>();
-  for (const x of cand) for (const i of [x.a, x.b]) { if (!inc.has(i)) inc.set(i, []); inc.get(i)!.push(x); }
-  const mate = new Map<number, B3>();
-  const other = (x: B3, i: number) => (x.a === i ? x.b : x.a);
-  const free = (i: number) => deficit(i) > 0 && !mate.has(i);
-  const augment = (i: number, seen: Set<number>): boolean => {
-    for (const x of inc.get(i) ?? []) {
-      const j = other(x, i);
-      if (seen.has(j) || deficit(j) <= 0) continue;
-      seen.add(j);
-      const mj = mate.get(j);
-      if (!mj) { mate.set(i, x); mate.set(j, x); return true; }
-      const k = other(mj, j);
-      mate.delete(k);
-      if (augment(k, seen)) { mate.set(i, x); mate.set(j, x); return true; }
-      mate.set(k, mj);
+  const doc = emptyDoc();
+  const ids: number[] = [], drop = new Set<number>(), hs = new Map<number, number>(), at = new Map<number, A3>();
+  const first = new Map<number, B3>();
+  for (const b of bs) { if (!first.has(b.a)) first.set(b.a, b); if (!first.has(b.b)) first.set(b.b, b); }
+  const onto: number[] = [];
+  atoms.forEach((a, i) => {
+    if (a.el === "H" && !opts.keepH) {
+      const b = first.get(i), to = b ? (b.a === i ? b.b : b.a) : -1;
+      if (to >= 0 && atoms[to].el !== "H") { drop.add(i); onto.push(to); ids.push(-1); return; }
     }
-    return false;
-  };
-  for (const i of inc.keys()) if (free(i)) augment(i, new Set([i]));
-  for (const x of new Set(mate.values())) { x.order = 2; sum[x.a]++; sum[x.b]++; }
-  // triple bonds: remaining deficit on very short bonds
-  for (const x of cand) if (x.order === 2 && deficit(x.a) > 0 && deficit(x.b) > 0 && (hasH || short(x, 0.88))) { x.order = 3; sum[x.a]++; sum[x.b]++; }
+    const made = addAtom(doc, a.el, a.x, -a.y, { charge: a.charge ?? 0 });
+    at.set(made.id, a);
+    ids.push(made.id);
+  });
+  for (const i of onto) hs.set(ids[i], (hs.get(ids[i]) ?? 0) + 1);
+  const arom = new Set<number>();
+  for (const b of bs) if (!drop.has(b.a) && !drop.has(b.b)) {
+    const made = addBond(doc, ids[b.a], ids[b.b], b.order === 1.5 ? 4 : Math.min(3, Math.max(1, b.order)));
+    if (made && b.gives) made.disp = "dative";
+    if (b.order === 1.5) { arom.add(ids[b.a]); arom.add(ids[b.b]); }
+  }
+  const g = buildGraph(doc);
+  // the file has the hydrogens, so their number is known and not to be guessed from the valence (a Molfile may still
+  // leave some out: then a carbon has too few bonds)
+  const sum = new Map<number, number>();
+  if (bonds && hasH) for (const b of bs) for (const i of [b.a, b.b]) sum.set(i, (sum.get(i) ?? 0) + b.order);
+  const whole = hasH && !(bonds && atoms.some((a, i) => a.el === "C" && !a.charge && (sum.get(i) ?? 0) < 3.9));
+  if (whole && !opts.keepH) for (const a of doc.atoms) a.hCount = hs.get(a.id) ?? 0;
+  if (arom.size) kekulize(doc, g, arom);
+  for (const a of doc.atoms) { const n = a.hCount; delete a.hCount; if (n !== undefined && n !== hydrogenCount(g, a)) a.hCount = n; }
+  stereoFrom3D(doc, g, findRings(doc, g), at, whole ? hs : new Map(doc.atoms.map((a) => [a.id, hydrogenCount(g, a)])));
+  layoutDoc(doc);
+  return doc;
 }
 
 // ---------------------------------------------------------------- XYZ

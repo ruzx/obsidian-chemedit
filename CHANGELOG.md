@@ -2,6 +2,24 @@
 
 What changed in each version of ChemEdit. Downloads are on the [Releases page](https://github.com/ruzx/obsidian-chemedit/releases). How to use it: [ChemEdit guide](https://ruzx.github.io/chemedit-guide/).
 
+## 1.9.0
+
+Brings the new functions of ChemEdit Universal 1.11.0.
+
+- **3D in notes**: `![[file.xyz]]`, `.pdb`, `.cif` and `.mol2` show a 3D model; `![[file.mol|3d]]` does it for a drawing. Click a model to turn it.
+- **3D shapes**: MMFF94 geometry, a search for the best shape, and export to `.xyz`, `.mol` and back.
+- **Own GFN2-xTB**: better geometries, energies of shapes and free energies, calculated inside ChemEdit in the background. In vacuum, for elements up to radon. For a solvent, the separate program xtb can still be used on a computer.
+- **New blocks and windows**: mass cuts, medicinal-chemistry properties and a table of analogues.
+- **Search by SMARTS pattern and by similarity** in the vault.
+- **ChemDraw files**: curves, arrowheads and labels look closer to ChemDraw.
+- **Faster start**: the Ketcher drawing window is loaded only when it is needed.
+- **Cleaner code**: about 300 findings of Obsidian's code check are fixed.
+
+## 1.8.1
+
+- **Faster page styles**: the frame around a drawing no longer needs a slow CSS rule (`:has`). Everything looks the same.
+- **Look up by name**: PubChem renamed its SMILES field, so filling in a structure from a name could leave it empty. ChemEdit now reads the new and the old name.
+
 ## 1.8.0
 
 - **Simple mode**: new users see only the everyday commands, menus, lab pages and settings. One switch in the settings, in the start window or in the command palette (*Simple mode on or off*) shows everything. If you already had ChemEdit settings, nothing changes for you.

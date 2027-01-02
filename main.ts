@@ -1,4 +1,5 @@
 // main.ts
+import { markFrame } from './universal/plugin/frame';
 import { Plugin, Command, MarkdownView, Editor, Notice, TFile, addIcon, parseYaml, moment, ItemView, WorkspaceLeaf, debounce, normalizePath } from 'obsidian';
 import { initExcalidrawBridge } from './ExcalidrawBridge';
 import { initCanvasBridge } from './CanvasBridge';
@@ -52,19 +53,25 @@ import { OrganicHelpersRenderer } from './OrganicHelpers';
 import { MatrixElnRenderer } from './MatrixEln';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
-import { showChemicalContextMenu, populateChemicalMenu } from './SharedContextMenu';
+import { populateChemicalMenu } from './SharedContextMenu';
 import { ChemScriptEngine } from './ScriptEngine'; // <-- NEW IMPORT
 
 // Re-export utils so ExcalidrawBridge / CanvasBridge don't break
 export { embedDataInSvg, extractDataFromSvg } from './utils';
-import { extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg, drawingClass } from './utils';
+import { EXTS_3D, extractDataFromSvg, applyCDXMLStyle, namespaceSvgIds, setHtml, setSvg, drawingClass } from './utils';
 import { simpleCommand } from './universal/plugin/simple';
 import { headerButtons, noteWith, StartModal } from './universal/plugin/start';
 import { NmrBlock, nmrBlock } from './NmrView';
-import { Mol3DModal } from './Mol3D';
+import { registerStructureTools, structureAt } from './universal/plugin/structcommands';
+import { look3D, Model3DFileView, MODEL_VIEW_TYPE } from './universal/plugin/show3d';
+import { Structure3DModal } from './universal/plugin/view3d';
+import { docToSmiles, parseAny } from './universal/chem/index';
 import { CDX_VIEW_TYPE, CdxFileView, editCdxCopy, isOfficeFile, openOffice, pickOfficeFile, readStructureFile, saveStructureFile } from './ChemDrawFiles';
 import { CheckModal, activeEditor, announceDraft, checkFile, checkNote, loadDraft, splitNamedSmiles } from './KetcherTools';
 import { UNITS_BLOCK, renderUnits } from './universal/units/block';
+
+/** file types ChemEdit's own reader understands */
+const parseExts = new Set(['mol', 'sdf', 'cdxml', 'cdx', 'ket', 'rxn', 'smi', 'cml', 'chemedit']);
 
 export default class ChemEditPlugin extends Plugin {
     settings: ChemEditSettings;
@@ -89,12 +96,16 @@ export default class ChemEditPlugin extends Plugin {
 
     getSupportedExts(): string[] { return [...new Set([...this.settings.supportedEmbedExtensions.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0), 'cdx'])]; }
 
+    /** The 3D window for a structure text (SMILES, Molfile …). */
+    show3D(data: string) {
+        try { new Structure3DModal(this.app, parseAny(data), look3D(this.uni)).open(); }
+        catch (e) { new Notice('3D view: ' + (e instanceof Error ? e.message : String(e))); }
+    }
+
     /** Text of a structure file; binary .cdx files come as CDXML. */
     readStructureFile(file: TFile): Promise<string> { return readStructureFile(this, file); }
 
     async onload() {
-        ChemDataEngine.init();
-
         await this.loadSettings();
         setLanguage(this.settings.language, obsidianLanguage());
         this.register(captureErrors());
@@ -120,6 +131,7 @@ export default class ChemEditPlugin extends Plugin {
 
         // --- NEW: LOAD SCRIPT ENGINE AFTER VAULT IS READY ---
         this.app.workspace.onLayoutReady(async () => {
+            window.setTimeout(() => { void ChemDataEngine.init(); }, 2000); // whoever needs it earlier calls init() too
             announceDraft(this.app);
             if (this.firstRun) { void this.saveSettings(); this.openStart(); }
             if (this.settings.enableScripting) {
@@ -135,7 +147,7 @@ export default class ChemEditPlugin extends Plugin {
 
     bootHeadlessKetcher() { this.renderer?.bootHeadlessKetcher(); }
     destroyHeadlessKetcher() { this.renderer?.destroyHeadlessKetcher(); }
-    processHeadlessQueue() { this.renderer?.processHeadlessQueue(); }
+    processHeadlessQueue() { void this.renderer?.processHeadlessQueue(); }
     
     renderMoleculeToPreview(data: string, format: string, isInline: boolean = false, overrideW?: number, overrideH?: number) {
         return this.renderer.renderMoleculeToPreview(data, format, isInline, overrideW, overrideH);
@@ -152,7 +164,7 @@ export default class ChemEditPlugin extends Plugin {
             if (ex) { openData = ex.data; openFormat = 'svg'; } 
             else { new Notice("Not a Ketcher SVG"); return; }
         }
-        new KetcherModal(this, openData, openFormat, async (newData: string, isFile: boolean, newFormat?: string) => {
+        new KetcherModal(this, openData, openFormat, (newData: string, isFile: boolean, newFormat?: string) => { void (async () => {
             if (isFile) { new Notice(`Saved as new file: ${newData}. Please update the link.`); return; }
             if (!(await saveStructureFile(this, file, newData, newFormat || format))) return;
             setHtml(wrapper, `<span class="color-text-muted">Updating...</span>`);
@@ -167,7 +179,7 @@ export default class ChemEditPlugin extends Plugin {
                 const updatedEl = await this.renderMoleculeToPreview(newData, newFormat || format, false);
                 if (updatedEl) { wrapper.empty(); wrapper.appendChild(updatedEl); }
             }
-        }).open();
+        })(); }).open();
     }
 
     private registerViewsAndProcessors() {
@@ -229,16 +241,16 @@ export default class ChemEditPlugin extends Plugin {
             for (const n of nodes) {
                 const text = n.nodeValue || "";
                 if (this.settings.inlineSmilesPrefix && text.includes(this.settings.inlineSmilesPrefix)) { 
-                    this.renderer.processInlineString(n, text, this.settings.inlineSmilesPrefix, 'smiles', ctx.sourcePath); 
+                    void this.renderer.processInlineString(n, text, this.settings.inlineSmilesPrefix, 'smiles', ctx.sourcePath); 
                 }
                 else if (this.settings.inlineMolPrefix && text.includes(this.settings.inlineMolPrefix)) { 
-                    this.renderer.processInlineString(n, text, this.settings.inlineMolPrefix, 'file', ctx.sourcePath); 
+                    void this.renderer.processInlineString(n, text, this.settings.inlineMolPrefix, 'file', ctx.sourcePath); 
                 }
             }
             
             const embeds = Array.from(el.querySelectorAll('.internal-embed'));
             if (el.classList?.contains('internal-embed')) embeds.push(el);
-            const activeExts = this.getSupportedExts();
+            const activeExts = [...this.getSupportedExts(), ...EXTS_3D];
             for (const embed of embeds) {
                 const src = embed.getAttribute('src'); if (!src) continue; 
                 const lowerSrc = src.toLowerCase(); 
@@ -246,14 +258,22 @@ export default class ChemEditPlugin extends Plugin {
                 if (hasExt) { 
                     if (embed.hasAttribute('data-chem-preview-done')) continue; 
                     embed.setAttribute('data-chem-preview-done', 'true'); 
-                    this.renderer.injectNativeEmbed(embed as HTMLElement, src, ctx.sourcePath); 
+                    void this.renderer.injectNativeEmbed(embed as HTMLElement, src, ctx.sourcePath, ctx); 
                 }
             }
         });
 
-        const reservedBlocks = new Set(['svg', 'smiles', 'chem-nmr', 'eln', 'md', 'chem-db', 'chem-gallery', 'eln-gallery', 'polymer-eln', 'bio-eln', 'analytical-eln', 'org-helpers', 'matrix-eln', 'synthesis-map', 'synthesis-plan', 'chem-calc', 'eln-board', 'chem-attach', 'chem-units']);
+        const reservedBlocks = new Set(['svg', 'smiles', 'chem-nmr', 'eln', 'md', 'chem-db', 'chem-gallery', 'eln-gallery', 'polymer-eln', 'bio-eln', 'analytical-eln', 'org-helpers', 'matrix-eln', 'synthesis-map', 'synthesis-plan', 'chem-calc', 'eln-board', 'chem-attach', 'chem-units', 'chem3d', 'medchem', 'sar']);
         const allCodeblocks = [...new Set(["mol", "cdxml", "ket", "sdf", "rxn", "inchi", "smarts", "fasta", "sequence", "idt", "helm", "biln", ...this.getSupportedExts()])];
         allCodeblocks.forEach(fmt => { if (!reservedBlocks.has(fmt)) { this.registerMarkdownCodeBlockProcessor(fmt, (s, e, c) => this.renderer.processFileCodeblock(s, e, c, fmt)); } });
+
+        // 3D view, 3D files, mass cuts, medicinal-chemistry properties, analogue table (shared with ChemEdit Universal)
+        registerStructureTools(this, this.uni, {
+            langs: [...allCodeblocks, 'smiles'], files: [...this.getSupportedExts().filter(ext => parseExts.has(ext)), 'xyz', 'pdb', 'mol2', 'cml'], skip: ['structure-3d'],
+            chem3d: (menu, doc) => populateChemicalMenu(menu, this, docToSmiles(doc)),
+        });
+        this.registerView(MODEL_VIEW_TYPE, (leaf) => new Model3DFileView(leaf, this.uni));
+        for (const ext of EXTS_3D) if (!this.getSupportedExts().includes(ext)) try { this.registerExtensions([ext], MODEL_VIEW_TYPE); } catch { /* another plugin opens them */ }
 
         // Offline NMR prediction block
         this.registerMarkdownCodeBlockProcessor("chem-nmr", (source, el, ctx) => { ctx.addChild(new NmrBlock(this, el, source, ctx)); });
@@ -282,6 +302,7 @@ export default class ChemEditPlugin extends Plugin {
                 const { smiles, name } = splitNamedSmiles(cleanSmiles);
                 
                 const wrap = el.createDiv({ attr: { style: "display: flex; flex-direction: column;" }, cls: drawingClass(this.settings.drawingPosition) });
+                markFrame(wrap, this.settings.drawingPosition !== 'center');
                 this.renderer.renderSmilesBlock(smiles, wrap, ctx, false, this.settings.width, this.settings.height); 
                 
                 if (name) {
@@ -334,13 +355,13 @@ export default class ChemEditPlugin extends Plugin {
         });
 
         this.addCommand({
-            id: 'view-3d', name: 'View selected SMILES in 3D',
+            id: 'view-3d', name: 'View structure in 3D (at cursor, selected SMILES, or draw)',
             editorCallback: (editor: Editor, view: MarkdownView) => {
-                const sel = editor.getSelection().trim();
-                if (sel && !/\s/.test(sel)) { new Mol3DModal(this.app, sel, '', view.file?.path ?? '').open(); return; }
+                const doc = structureAt(this.uni, editor, ['smiles', 'mol', 'sdf', 'cdxml', 'ket', 'rxn']);
+                if (doc) { new Structure3DModal(this.app, doc, look3D(this.uni)).open(); return; }
                 new KetcherModal(this, "", "smiles", (newData, isFile) => {
                     if (isFile || !newData) { new Notice("Draw a structure (not a file embed) to view it in 3D."); return; }
-                    new Mol3DModal(this.app, newData, '', view.file?.path ?? '').open();
+                    this.show3D(newData);
                 }).open();
             }
         });
@@ -388,7 +409,7 @@ export default class ChemEditPlugin extends Plugin {
                         const parsed = parseYaml(match[1]);
                         if (parsed.reactants) parsed.reactants.forEach((r:any) => { if(r.smiles) structures.push({ smiles: r.smiles, name: r.name || "" }); });
                         if (parsed.products) parsed.products.forEach((p:any) => { if(p.smiles) structures.push({ smiles: p.smiles, name: p.name || "" }); });
-                    } catch(e) {}
+                    } catch { /* not needed here */ }
                 }
                 
                 if (structures.length === 0) {
@@ -757,10 +778,10 @@ ${masterFragments}
         const d = loadDraft(this.app);
         if (!d) { new Notice('There is no unsaved drawing.'); return; }
         const editor = activeEditor(this.app);
-        new KetcherModal(this, d.ket, 'ket', async (data, isFile, format) => {
+        new KetcherModal(this, d.ket, 'ket', (data, isFile, format) => { void (async () => {
             if (editor) { editor.replaceSelection(isFile ? `!${data}\n` : `\`\`\`${format || 'ket'}\n${data}\n\`\`\`\n`); return; }
             if (!isFile) await this.uni.saveExport('Recovered drawing.ket', data);
-        }, { title: `Unsaved drawing from ${new Date(d.at).toLocaleString()}`, recovered: true }).open();
+        })(); }, { title: `Unsaved drawing from ${new Date(d.at).toLocaleString()}`, recovered: true }).open();
     }
 
     private registerContextMenus() {
@@ -780,7 +801,7 @@ ${masterFragments}
                                 const data = await this.app.vault.read(file);
                                 const extracted = extractDataFromSvg(data);
                                 if (extracted) {
-                                    new KetcherModal(this, data, "svg", async (newData, isFile, newFormat) => { if (!isFile && await saveStructureFile(this, file, newData, newFormat || "svg")) new Notice(`Saved ${file.name}`); }).open();
+                                    new KetcherModal(this, data, "svg", (newData, isFile, newFormat) => { void (async () => { if (!isFile && await saveStructureFile(this, file, newData, newFormat || "svg")) new Notice(`Saved ${file.name}`); })(); }).open();
                                 } else { new Notice("This SVG does not contain editable Ketcher metadata."); }
                             });
                         });
@@ -850,7 +871,7 @@ ${masterFragments}
     refreshNotes() {
         this.renderer?.clearCache();
         this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view instanceof MarkdownView) leaf.view.previewMode.rerender(true); });
-        activeDocument.querySelectorAll('.chemedit-drawing-left, .chemedit-drawing-center').forEach((el) => { el.removeClasses(['chemedit-drawing-left', 'chemedit-drawing-center']); el.addClass(drawingClass(this.settings.drawingPosition)); });
+        activeDocument.querySelectorAll('.chemedit-drawing-left, .chemedit-drawing-center').forEach((el) => { el.removeClasses(['chemedit-drawing-left', 'chemedit-drawing-center']); el.addClass(drawingClass(this.settings.drawingPosition)); markFrame(el as HTMLElement, this.settings.drawingPosition !== 'center'); });
     }
 
     refreshRibbonIcons() {
@@ -863,10 +884,10 @@ ${masterFragments}
                 this.cameraRibbonEl = this.addRibbonIcon('camera', 'Take lab photo', () => {
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
                     if (!view) { new LabPhotoModal(this.uni, 'photo').open(); return; }
-                    takeStandardPhoto(async (buffer, ext) => {
+                    takeStandardPhoto((buffer, ext) => { void (async () => {
                         const link = await saveMediaFile(this.app, buffer, this.settings.mediaSavePath, `Photo_${moment().format("YYYYMMDD_HHmmss")}.${ext}`);
                         view.editor.replaceSelection(`\n![[${link}]]\n`);
-                    });
+                    })(); });
                 });
             } else { this.cameraRibbonEl.removeClass('chemedit-hidden'); }
             
@@ -874,12 +895,12 @@ ${masterFragments}
                 this.tlcRibbonEl = this.addRibbonIcon('image-file', 'Add TLC plate', () => {
                     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
                     if (!view) { new LabPhotoModal(this.uni, 'tlc').open(); return; }
-                    new TlcModal(this.app, async (pngData, rfData) => {
+                    new TlcModal(this.app, (pngData, rfData) => { void (async () => {
                         const link = await saveMediaFile(this.app, pngData, this.settings.mediaSavePath, `TLC_${moment().format("YYYYMMDD_HHmmss")}.png`);
                         let md = `\n![[${link}]]\n\n| Spot | $R_f$ |\n|---|---|\n`;
                         rfData.forEach((s, i) => md += `| ${i+1} | **${s.rf.toFixed(2)}** |\n`);
                         view.editor.replaceSelection(md);
-                    }).open();
+                    })(); }).open();
                 });
             } else { this.tlcRibbonEl.removeClass('chemedit-hidden'); }
         } else {
@@ -911,7 +932,7 @@ ${masterFragments}
 
         if (this.settings.enableNavigator && this.settings.showNavigatorRibbonIcon) {
             if (!this.navigatorRibbonEl) {
-                this.navigatorRibbonEl = this.addRibbonIcon('chem-navigator', 'Open Chem Navigator', () => { this.activateDashboard(CHEM_NAVIGATOR_VIEW_TYPE); });
+                this.navigatorRibbonEl = this.addRibbonIcon('chem-navigator', 'Open Chem Navigator', () => { void this.activateDashboard(CHEM_NAVIGATOR_VIEW_TYPE); });
             } else { this.navigatorRibbonEl.removeClass('chemedit-hidden'); }
         } else {
             if (this.navigatorRibbonEl) this.navigatorRibbonEl.addClass('chemedit-hidden');
@@ -942,7 +963,7 @@ ${masterFragments}
         await this.app.workspace.revealLeaf(leaf);
     }
 
-    activateNavigator() { this.activateDashboard(CHEM_NAVIGATOR_VIEW_TYPE); }
+    activateNavigator() { void this.activateDashboard(CHEM_NAVIGATOR_VIEW_TYPE); }
     activateElnDashboard() { void this.openLab('experiments'); }
     activateOrdersDashboard() { void this.openLab('orders'); }
     activateInventoryDashboard() { void this.openLab('inventory'); }

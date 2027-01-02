@@ -1,11 +1,14 @@
 // Lab-wide search: one box that understands names/codes/CAS (text), SMILES or a drawn structure
-// (substructure or exact), molecular formulas (C9H8O4) and masses (180.16 → MW or exact mass).
+// (substructure, exact or similar), SMARTS patterns, molecular formulas (C9H8O4) and masses (180.16 → MW or exact mass).
 
 import { parseAny, docToSmiles } from "./index";
-import { computeProperties, substructureMatch, type MolProps } from "./props";
+import { computeProperties, matchPrepared, prepareSearch, type MolProps, type SearchMol } from "./props";
+import { fingerprint, hasSmarts, parseSmarts, similarity, type Smarts } from "./smarts";
 import type { ChemDoc } from "./model";
 
-export type StructMode = "substructure" | "exact";
+export type StructMode = "substructure" | "exact" | "similar";
+/** Two molecules that share this much of their surroundings (ECFP4, Tanimoto) are called similar. */
+export const SIMILAR = 0.35;
 
 export interface LabQuery {
   /** lower-case words, every one must appear in the record's text */
@@ -15,6 +18,10 @@ export interface LabQuery {
   structSmiles: string;
   /** the structure was read from the typed text (so the words still count as a name search too) */
   structTyped: boolean;
+  /** a SMARTS pattern: typed after "smarts:", or a text that is one and is not a SMILES */
+  pattern: Smarts | null;
+  /** what is wrong with a pattern typed after "smarts:" */
+  problem: string;
   /** Hill formula, compared without spaces and case-sensitive */
   formula: string | null;
   /** mass with its tolerance (± Da) */
@@ -22,7 +29,7 @@ export interface LabQuery {
 }
 
 export interface SearchTarget { text: string; smiles: string[] }
-export type MatchKind = "text" | "substructure" | "exact" | "formula" | "mass";
+export type MatchKind = "text" | "substructure" | "exact" | "similar" | "pattern" | "formula" | "mass";
 
 const FORMULA = /^(?:[A-Z][a-z]?\d*){2,}$/;
 const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$\\/%.:*]+$/;
@@ -45,6 +52,13 @@ export function parseLabQuery(raw: string, drawn: ChemDoc | null = null): LabQue
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   let struct = drawn, formula: string | null = null, mass: LabQuery["mass"] = null;
   const single = q && !/\s/.test(q) ? q : "";
+  const asked = /^smarts\s*[:=]\s*(.+)$/i.exec(q);
+  if (asked) {
+    let pattern: Smarts | null = null, problem = "";
+    try { pattern = parseSmarts(asked[1]); } catch (e) { problem = e instanceof Error ? e.message : String(e); }
+    return { words: pattern ? [] : words, struct: null, structSmiles: "", structTyped: false, pattern, problem, formula: null, mass: null };
+  }
+  let pattern: Smarts | null = null;
   const mm = /^(?:m(?:w|ass)?\s*[:=]?\s*)?(\d+(?:[.,]\d+)?)$/i.exec(q);
   if (mm) {
     const s = mm[1].replace(",", ".");
@@ -57,33 +71,45 @@ export function parseLabQuery(raw: string, drawn: ChemDoc | null = null): LabQue
   if (!struct && single && !mass && SMILES_CHARS.test(single) && /[=#()[\]]|[cnos]\d|^[CNOSPFIBr][a-z]?\d?[A-Z]/.test(single)) {
     try { const d = parseAny(single, "smiles"); if (d.atoms.length >= 2) struct = d; } catch { /* plain text */ }
   }
-  return { words, struct, structSmiles: struct ? safeSmiles(struct) : "", structTyped: !!struct && !drawn, formula, mass };
+  if (!struct && single && !mass && !formula && /[[\]]/.test(single)) try { pattern = parseSmarts(single); } catch { /* plain text */ }
+  return { words, struct, structSmiles: struct ? safeSmiles(struct) : "", structTyped: !!struct && !drawn, pattern, problem: "", formula, mass };
 }
 
 function safeSmiles(d: ChemDoc) { try { return docToSmiles(d); } catch { return ""; } }
 
-const docCache = new Map<string, { doc: ChemDoc; props: MolProps | null; canon: string } | null>();
+const docCache = new Map<string, { search: SearchMol; props: MolProps | null; canon: string } | null>();
 function parsed(smiles: string) {
   if (!docCache.has(smiles)) {
-    try { const doc = parseAny(smiles, "smiles"); docCache.set(smiles, { doc, props: computeProperties(doc), canon: safeSmiles(doc) }); }
+    try { const doc = parseAny(smiles, "smiles"); docCache.set(smiles, { search: prepareSearch(doc), props: computeProperties(doc), canon: safeSmiles(doc) }); }
     catch { docCache.set(smiles, null); }
     if (docCache.size > 5000) docCache.delete(docCache.keys().next().value!);
   }
   return docCache.get(smiles)!;
 }
 
+const queries = new WeakMap<ChemDoc, SearchMol>();
+/** The structure asked for, prepared once per search. */
+export function queryMol(d: ChemDoc): SearchMol { let m = queries.get(d); if (!m) queries.set(d, (m = prepareSearch(d))); return m; }
+
+/** How similar the best structure of a record is to the one asked for, 0 to 1. */
+export function likeness(smiles: string[], q: LabQuery): number {
+  if (!q.struct) return 0;
+  const f = fingerprint(queryMol(q.struct));
+  return Math.max(0, ...smiles.map((s) => { const p = s ? parsed(s) : null; return p ? similarity(fingerprint(p.search), f) : 0; }));
+}
+
 /** How a record matches the query (first reason wins), or null. With a structure, formula or mass in the query,
  *  only the chemistry decides; otherwise every word must be in the record's text. */
 export function matchTarget(t: SearchTarget, q: LabQuery, mode: StructMode = "substructure"): MatchKind | null {
-  const chem = q.struct || q.formula || q.mass;
+  const chem = q.struct || q.pattern || q.formula || q.mass;
   if (chem) {
     for (const s of t.smiles) {
       if (!s) continue;
       const p = parsed(s);
       if (!p) continue;
       if (q.struct) {
-        if (mode === "exact" ? p.canon !== "" && p.canon === q.structSmiles : substructureMatch(p.doc, q.struct)) return mode;
-      } else if (q.formula && p.props && p.props.formula.replace(/[+-]\d*$/, "") === q.formula) return "formula";
+        if (mode === "exact" ? p.canon !== "" && p.canon === q.structSmiles : mode === "similar" ? similarity(fingerprint(p.search), fingerprint(queryMol(q.struct))) >= SIMILAR : matchPrepared(p.search, queryMol(q.struct))) return mode;
+      } else if (q.pattern) { if (hasSmarts(p.search, q.pattern)) return "pattern"; } else if (q.formula && p.props && p.props.formula.replace(/[+-]\d*$/, "") === q.formula) return "formula";
       else if (q.mass && p.props && (Math.abs(p.props.mw - q.mass.value) <= q.mass.tol || Math.abs(p.props.exactMass - q.mass.value) <= q.mass.tol)) return "mass";
     }
     // a formula-like or SMILES-like word can still be a name or code ("C60", "EXP-012")

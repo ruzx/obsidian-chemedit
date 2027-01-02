@@ -22,6 +22,7 @@ const GENERIC = /^(?:R|Ar|Alk|Alkyl|Aryl|Het|X|Y|Z|Nu|Nuc|E|EWG|EDG|DG|PG|LG|FG|
 /** group labels with a placeholder in them: OR, CO2R, NHQ, DGp … */
 const PLACEHOLDER = /(?:R|Q|X|Y|Z|L|M|DG|Ar)(?![a-z])|^DG/;
 const METAL = new Set("Li Na K Rb Cs Be Mg Ca Sr Ba Sc Ti V Cr Mn Fe Co Ni Cu Zn Y Zr Nb Mo Tc Ru Rh Pd Ag Cd La Ce Pr Nd Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Al Ga In Tl Sn Pb Bi".split(" "));
+export const isMetalEl = (a: { el: string; label?: string }) => isMetal(a);
 const isMetal = (a: { el: string; label?: string }) => METAL.has(a.el) || METAL.has(/^\[?([A-Z][a-z]?)(?:[IV]+|\]|$)/.exec(a.label?.trim() ?? "")?.[1] ?? "");
 
 const signed = (c: number) => (c > 0 ? "+" + c : c < 0 ? "−" + -c : "0");

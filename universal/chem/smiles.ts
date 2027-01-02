@@ -2,7 +2,7 @@
 
 import { ORGANIC_SUBSET, isElement, implicitHydrogens, VALENCES, atomicNumber } from "./elements";
 import {
-  Atom, Bond, ChemDoc, Graph, addAtom, addBond, buildGraph, emptyDoc, hydrogenCount, components,
+  Atom, Bond, ChemDoc, Graph, addAtom, addBond, buildGraph, emptyDoc, hydrogenCount, components, valenceShare,
 } from "./model";
 import { findRings, RingInfo, perceiveAromaticity } from "./rings";
 import { ecRanks, stereoCentres, isStereoDoubleBond, parityFromDrawing, sameSide, canonRanks } from "./stereo";
@@ -25,8 +25,8 @@ export function parseSmiles(input: string): ParsedSmiles {
   if (!s) throw new SmilesError("Empty SMILES");
   const doc = emptyDoc();
   let roles: Map<number, Role> | null = null;
-  if (s.includes(">")) {
-    const parts = s.split(">");
+  const parts = splitRoles(s);
+  if (parts.length > 1) {
     if (parts.length !== 3) throw new SmilesError("Invalid reaction SMILES");
     roles = new Map();
     const tags: Role[] = ["r", "a", "p"];
@@ -40,6 +40,15 @@ export function parseSmiles(input: string): ParsedSmiles {
   return { doc, roles };
 }
 
+/** Split A>B>C at its ">" signs. The ">" of a donor bond "->" stays ("[O-]>>" ends with a bracket, not with "-"). */
+export function splitRoles(s: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (let i = 0; i < s.length; i++) if (s[i] === ">" && s[i - 1] !== "-") { out.push(s.slice(from, i)); from = i + 1; }
+  out.push(s.slice(from));
+  return out;
+}
+
 interface DirBond { bond: Bond; from: number; to: number; ch: string }
 
 function parseInto(doc: ChemDoc, s: string) {
@@ -48,17 +57,19 @@ function parseInto(doc: ChemDoc, s: string) {
   const stack: Array<number | null> = [];
   let pendingOrder: number | null = null;
   let pendingDir: string | null = null;
-  const rings = new Map<number, { atom: number; order: number | null; dir: string | null; slot: number }>();
+  let pendingGive = 0; // donor bond: 1 "->" gives to the next atom, -1 "<-" takes from it
+  const rings = new Map<number, { atom: number; order: number | null; dir: string | null; give: number; slot: number }>();
   const aromatic = new Set<number>();
   const orders = new Map<number, number[]>(); // neighbour order per atom (for chirality)
   const chiralTag = new Map<number, "@" | "@@">();
   const dirBonds: DirBond[] = [];
   const firstAtomOfPart = doc.atoms.length;
 
-  const connect = (a: number, b: number, order: number | null, dir: string | null): Bond => {
+  const connect = (a: number, b: number, order: number | null, dir: string | null, give = 0): Bond => {
     const arom = aromatic.has(a) && aromatic.has(b);
     const o = order ?? (arom ? 4 : 1);
-    const bond = addBond(doc, a, b, o)!;
+    const bond = (give < 0 ? addBond(doc, b, a, 1) : addBond(doc, a, b, give ? 1 : o))!;
+    if (give) bond.disp = "dative";
     if (dir) dirBonds.push({ bond, from: a, to: b, ch: dir });
     return bond;
   };
@@ -69,12 +80,12 @@ function parseInto(doc: ChemDoc, s: string) {
     const ord: number[] = [];
     orders.set(a.id, ord);
     if (prev !== null) {
-      connect(prev, a.id, pendingOrder, pendingDir);
+      connect(prev, a.id, pendingOrder, pendingDir, pendingGive);
       orders.get(prev)!.push(a.id);
       ord.push(prev);
     }
     if (chiral) { chiralTag.set(a.id, chiral); if (hBracket > 0) ord.push(-1); }
-    pendingOrder = null; pendingDir = null;
+    pendingOrder = null; pendingDir = null; pendingGive = 0;
     prev = a.id;
   };
 
@@ -83,6 +94,8 @@ function parseInto(doc: ChemDoc, s: string) {
     if (ch === "(") { stack.push(prev); i++; continue; }
     if (ch === ")") { if (!stack.length) throw new SmilesError("Unbalanced ')'"); prev = stack.pop()!; i++; continue; }
     if (ch === ".") { prev = null; i++; continue; }
+    if (ch === "-" && s[i + 1] === ">") { pendingGive = 1; i += 2; continue; }
+    if (ch === "<" && s[i + 1] === "-") { pendingGive = -1; i += 2; continue; }
     if (ch === "-") { pendingOrder = 1; i++; continue; }
     if (ch === "=") { pendingOrder = 2; i++; continue; }
     if (ch === "#") { pendingOrder = 3; i++; continue; }
@@ -100,17 +113,17 @@ function parseInto(doc: ChemDoc, s: string) {
       if (open) {
         rings.delete(num);
         const order = pendingOrder ?? open.order;
-        const bond = connect(open.atom, prev, order, null);
+        const bond = connect(open.atom, prev, order, null, open.give || -pendingGive);
         if (open.dir) dirBonds.push({ bond, from: open.atom, to: prev, ch: open.dir });
         else if (pendingDir) dirBonds.push({ bond, from: prev, to: open.atom, ch: pendingDir });
         orders.get(open.atom)![open.slot] = prev;
         orders.get(prev)!.push(open.atom);
       } else {
         const ord = orders.get(prev)!;
-        rings.set(num, { atom: prev, order: pendingOrder, dir: pendingDir, slot: ord.length });
+        rings.set(num, { atom: prev, order: pendingOrder, dir: pendingDir, give: pendingGive, slot: ord.length });
         ord.push(0);
       }
-      pendingOrder = null; pendingDir = null;
+      pendingOrder = null; pendingDir = null; pendingGive = 0;
       continue;
     }
     if (ch === "[") {
@@ -197,7 +210,7 @@ export function kekulize(doc: ChemDoc, g: Graph, aromaticAtoms: Set<number>) {
   for (const id of atoms) {
     const a = g.atomById.get(id)!;
     let used = 0;
-    for (const { bond } of g.adj.get(id)!) used += bond.order === 4 ? 1 : bond.order;
+    for (const { bond } of g.adj.get(id)!) used += bond.order === 4 ? 1 : valenceShare(g, bond, id);
     if (a.hCount !== undefined) used += a.hCount;
     const vals = VALENCES[a.el];
     if (!vals) continue;
@@ -254,7 +267,9 @@ export interface WriteOptions { stereo?: boolean; aromatic?: boolean }
 
 interface WCtx { ri: RingInfo; ranks: Map<number, number>; canon: Map<number, number>; centres: Set<number>; aromAtoms: Set<number>; aromBonds: Set<number>; stereo: boolean }
 
-export function writeSmiles(doc: ChemDoc, opts: WriteOptions = {}): string {
+export function writeSmiles(src: ChemDoc, opts: WriteOptions = {}): string {
+  // a hydrogen bond joins nothing: the two partners are written as two molecules
+  const doc = src.bonds.some((b) => b.disp === "hbond") ? { ...src, bonds: src.bonds.filter((b) => b.disp !== "hbond") } : src;
   const aromatic = opts.aromatic !== false;
   const out = writeSmilesRaw(doc, opts.stereo !== false, aromatic);
   if (!aromatic) return out;
@@ -330,7 +345,7 @@ function atomToken(a: Atom, h: number, chiral: string | null, g: Graph, arom = f
     const v = (VALENCES[a.el] ?? [0])[0];
     const implied = Math.max(0, v - aromaticBondCount(g, a.id) - 1);
     if (h === implied) return sym;
-  } else if (!arom && plain && ORGANIC_SUBSET.has(a.el)) {
+  } else if (!arom && plain && ORGANIC_SUBSET.has(a.el) && !g.adj.get(a.id)!.some((x) => x.bond.disp === "dative" && x.bond.b === a.id)) {
     // bare atom only if SMILES' own implicit H rule gives the same count
     if (implicitHydrogens(a.el, 0, bondSumOf(g, a.id)) === h) return a.el;
   }
@@ -348,13 +363,13 @@ let curAromBonds: Set<number> = new Set();
 function aromaticBondCount(g: Graph, id: number) {
   // bond-order sum where aromatic bonds count 1
   let s = 0;
-  for (const { bond } of g.adj.get(id)!) s += curAromBonds.has(bond.id) ? 1 : bond.order;
+  for (const { bond } of g.adj.get(id)!) s += curAromBonds.has(bond.id) ? 1 : valenceShare(g, bond, id);
   return s;
 }
 
 function bondSumOf(g: Graph, id: number) {
   let s = 0;
-  for (const { bond } of g.adj.get(id)!) s += bond.order;
+  for (const { bond } of g.adj.get(id)!) s += valenceShare(g, bond, id);
   return s;
 }
 
@@ -451,6 +466,7 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
   const used = new Set<number>();
   const emitted = new Set<number>();
   const bondSym = (b: Bond, from: number): string => {
+    if (b.disp === "dative" && b.order === 1) return b.a === from ? "->" : "<-";
     const dv = dirVal.get(b.id);
     if (aromBonds.has(b.id) && dv === undefined) return "";
     if (b.order === 2 && dv === undefined) return "=";
@@ -488,7 +504,7 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
         while (used.has(dg)) dg++;
         used.add(dg);
         digitOf.set(b.id, dg);
-        const sym = aromBonds.has(b.id) ? "" : b.order === 2 ? "=" : b.order === 3 ? "#" : aromAtoms.has(b.a) && aromAtoms.has(b.b) ? "-" : "";
+        const sym = b.disp === "dative" && b.order === 1 ? (b.a === u ? "->" : "<-") : aromBonds.has(b.id) ? "" : b.order === 2 ? "=" : b.order === 3 ? "#" : aromAtoms.has(b.a) && aromAtoms.has(b.b) ? "-" : "";
         ringTok += sym + (dg > 9 ? "%" + dg : String(dg));
       }
       ringPartners.push(o);
@@ -516,6 +532,6 @@ function componentSmiles(doc: ChemDoc, g: Graph, ctx: WCtx, comp: number[]): str
 export function isLikelySmiles(s: string): boolean {
   const t = s.trim();
   if (!t || /\s/.test(t) && !/^\S+\s+\|/.test(t)) return false;
-  if (!/^[A-Za-z0-9@+\-[\]()\\/=#$%:.>*]+$/.test(t.split(/\s/)[0])) return false;
+  if (!/^[A-Za-z0-9@+\-[\]()\\/=#$%:.<>*]+$/.test(t.split(/\s/)[0])) return false;
   try { parseSmiles(t); return true; } catch { return false; }
 }

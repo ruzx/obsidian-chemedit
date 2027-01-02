@@ -35,6 +35,23 @@ function units(doc: ChemDoc, sel: Set<number> | null): Unit[] {
   return out;
 }
 
+/**
+ * Where the middle of the structures next to a level (or upright) arrow lies, when that is close to the arrow; else null.
+ * With a structure on both sides at different heights the nearer middle counts.
+ */
+export function besideArrow(doc: ChemDoc, a: { x1: number; y1: number; x2: number; y2: number }, reach = 0.35): { x: number; y: number } | null {
+  const level = Math.abs(a.y1 - a.y2) < 1e-3, upright = Math.abs(a.x1 - a.x2) < 1e-3;
+  if (level === upright) return null;
+  const at = level ? a.y1 : a.x1, lo = level ? Math.min(a.x1, a.x2) : Math.min(a.y1, a.y2), hi = level ? Math.max(a.x1, a.x2) : Math.max(a.y1, a.y2);
+  let best: number | null = null, near = reach;
+  for (const c of components(doc)) {
+    const b = docBBox(doc, new Set(c)), from = level ? b.minX : b.minY, to = level ? b.maxX : b.maxY, mid = level ? (b.minY + b.maxY) / 2 : (b.minX + b.maxX) / 2;
+    const gap = Math.max(from - hi, lo - to); // beside the arrow, not above or below it
+    if (c.length > 1 && gap > -0.5 && gap < 4 && Math.abs(mid - at) < near) { near = Math.abs(mid - at); best = mid; }
+  }
+  return best === null ? null : { x: level ? 0 : best - at, y: level ? best - at : 0 };
+}
+
 /** How many things `arrange` would move separately. */
 export const arrangeCount = (doc: ChemDoc, sel: Set<number> | null) => units(doc, sel).length;
 

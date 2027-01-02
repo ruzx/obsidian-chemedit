@@ -4,8 +4,12 @@ import { askOnline, openOnline } from './universal/plugin/net';
 import { AddToLibraryModal, addCompoundToLibrary, calculateMwOffline } from './SharedEln';
 import { addCompoundToLibrary as addCompoundToDatabase } from './SharedBase';
 import { ChemDataEngine } from './ChemDataEngine';
+import { MassCutModal } from './universal/plugin/cutview';
+import { MedChemModal } from './universal/plugin/medview';
+import { parseAny } from './universal/chem/index';
+import type { ChemDoc } from './universal/chem/model';
 import { predictNmrText } from './NmrView';
-import { Mol3DModal, copyStructurePng, copyStructureSvg } from './Mol3D';
+import { copyStructurePng, copyStructureSvg } from './Mol3D';
 
 export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
     
@@ -13,7 +17,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
     menu.addItem((item) => {
         item.setTitle("Add to Inline Library (Table)").setIcon("bookmark").onClick(() => {
             new AddToLibraryModal(plugin.app, smiles, (name: string, sm: string) => { 
-                addCompoundToLibrary(plugin, name, sm); 
+                void addCompoundToLibrary(plugin, name, sm); 
             }).open();
         });
     });
@@ -50,7 +54,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                 } else {
                     new Notice("Ketcher engine loading, try again in a second.");
                 }
-            } catch(err) { new Notice("Error generating MOL Block."); }
+            } catch { new Notice("Error generating MOL Block."); }
         });
     });
 
@@ -67,7 +71,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                 } else { 
                     new Notice("Failed to fetch IUPAC Name."); 
                 }
-            } catch(err) { new Notice("Error fetching IUPAC Name."); }
+            } catch { new Notice("Error fetching IUPAC Name."); }
         });
     });
 
@@ -89,14 +93,21 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
                         new Notice("Properties not found.");
                     }
                 }
-            } catch(err) { new Notice("Error fetching properties."); }
+            } catch { new Notice("Error fetching properties."); }
         });
     });
 
     menu.addItem((item) => {
         item.setTitle("View in 3D (offline)").setIcon("rotate-3d").onClick(() => {
-            new Mol3DModal(plugin.app, smiles, '', plugin.app.workspace.getActiveFile()?.path ?? '').open();
+            plugin.show3D(smiles);
         });
+    });
+    const own = (open: (doc: ChemDoc) => void) => { try { open(parseAny(smiles)); } catch (e) { new Notice('Could not read the structure: ' + (e instanceof Error ? e.message : String(e))); } };
+    menu.addItem((item) => {
+        item.setTitle("Mass cuts (fragment masses)").setIcon("scissors").onClick(() => own((doc) => new MassCutModal(plugin.app, doc).open()));
+    });
+    menu.addItem((item) => {
+        item.setTitle("Medicinal-chemistry properties").setIcon("pill").onClick(() => own((doc) => new MedChemModal(plugin.app, doc, plugin.uni.svgFor(doc, { maxHeight: 200 })).open()));
     });
     menu.addItem((item) => {
         item.setTitle(`Copy image as PNG (${plugin.settings?.pngScale ?? 4}×)`).setIcon("image").onClick(() => copyStructurePng(smiles, plugin.settings?.pngScale ?? 4));
@@ -110,7 +121,7 @@ export function populateChemicalMenu(menu: Menu, plugin: any, smiles: string) {
             try {
                 await navigator.clipboard.writeText(await predictNmrText(smiles));
                 new Notice("Predicted ¹H/¹³C NMR copied");
-            } catch (err) { new Notice("Could not predict NMR for this structure."); }
+            } catch  { new Notice("Could not predict NMR for this structure."); }
         });
     });
 

@@ -1,7 +1,7 @@
 // SVG renderer in ChemDraw "ACS Document 1996" proportions.
 
 import { elementColor } from "../chem/elements";
-import { Atom, Bond, BondDisplay, ChemDoc, Graph, Shape, buildGraph, hydrogenCount, isOverValent } from "../chem/model";
+import { Atom, Bond, BondDisplay, ChemDoc, Graph, Shape, buildGraph, hydrogenCount, isOverValent, oxidOf } from "../chem/model";
 import { richRuns, Run } from "../chem/richtext";
 import { findRings, RingInfo } from "../chem/rings";
 import { reversedLabel } from "../chem/abbrev";
@@ -136,7 +136,8 @@ function atomLabel(c: Ctx, a: Atom): LabelSpec | null {
   const main = a.el === "*" ? "R" : a.el;
   const cnt = (sym: string, n: number): Seg[] => (n ? [{ t: sym }, ...(n > 1 ? [{ t: String(n), sub: true }] : [])] : []);
   const hSegs: Seg[] = [...cnt("H", hPlain), ...cnt("D", iso?.D ?? 0), ...cnt("T", iso?.T ?? 0)];
-  const chg: Seg[] = a.charge && !a.chargeMark ? [{ t: chargeText(a.charge), sup: true }] : [];
+  // Co(III) with a charge: “III” and the charge stand apart
+  const q = a.charge && !a.chargeMark ? chargeText(a.charge) : "", chg: Seg[] = a.oxid || q ? [{ t: [a.oxid, q].filter(Boolean).join(" "), sup: true }] : [];
   const rad: Seg[] = a.radical && !a.radicalMark ? [{ t: "•", sup: true }] : [];
   // choose H side: right, left, above, below (first free sector)
   const angs = nbs.map((nb) => Math.atan2(nb.y - a.y, nb.x - a.x) * 180 / Math.PI);
@@ -181,6 +182,9 @@ function labelCounts(text: string): Map<string, number> {
   return m;
 }
 
+
+
+
 /** Is ChemDraw's stored label text still right for this atom (same element and hydrogens)? */
 function cdLabelValid(c: Ctx, a: Atom): boolean {
   const L = a.cdLabel;
@@ -200,8 +204,8 @@ function cdLabelValid(c: Ctx, a: Atom): boolean {
   if (iso?.D) want.set("D", iso.D);
   if (iso?.T) want.set("T", iso.T);
   // oxidation states and charges written as superscripts (Co^III, Ni^II, N^+) are decoration, not atoms
-  const got = labelCounts(L.text.replace(/<sup>\s*(?:[IVX]+|0|\d*[+\-−•·]+\d*)\s*<\/sup>/g, ""));
-  if (got.size !== want.size) return false;
+  const got = labelCounts(L.text.replace(/<sup>\s*(?:(?:[IVX]+|0)?\s*(?:\d*[+\-−•·]+\d*)?)\s*<\/sup>/g, ""));
+  if (got.size !== want.size || (a.oxid ?? "") !== (oxidOf(L.text) ?? "")) return false;
   for (const [k, v] of want) if (got.get(k) !== v) return false;
   return true;
 }
@@ -456,9 +460,16 @@ function drawBond(c: Ctx, b: Bond) {
   const sp = b.cdSpacing !== undefined ? b.cdSpacing * c.bl : c.sp;
   if (b.order === 1 || b.order === 4) {
     if (b.disp === "dative") {
-      const r = clip(A.x, A.y, B.x, B.y);
+      let r = clip(A.x, A.y, B.x, B.y);
+      const long = (q: typeof r) => (q ? Math.hypot(q[2] - q[0], q[3] - q[1]) : 0);
+      // two labels close together (N and Pd): go a little into the free corners of their boxes, so the arrow is always there
+      if (long(r) < c.lw * 9) {
+        const mid = [(A.x + B.x) / 2, (A.y + B.y) / 2], half = Math.min(c.lw * 4.5, Math.hypot(B.x - A.x, B.y - A.y) * 0.22);
+        const m = r ? [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2] : mid;
+        r = [m[0] - ux * half, m[1] - uy * half, m[0] + ux * half, m[1] + uy * half];
+      }
       if (!r) return;
-      const hl = c.lw * 7;
+      const hl = Math.min(c.lw * 7, long(r) * 0.6);
       line(c, r[0], r[1], r[2] - ux * hl * 0.8, r[3] - uy * hl * 0.8, dispAttr(c, undefined, col));
       arrowHead(c, r[2], r[3], ux, uy, "both", col, { L: hl, C: hl * 0.85, W: c.lw * 2.2, type: "solid" });
       return;
@@ -918,7 +929,7 @@ export function renderBody(doc: ChemDoc, opts: RenderOptions = {}): RenderResult
   if (src && raw.length) {
     const colours = /<colortable\b[\s\S]*?<\/colortable>/.exec(src.head)?.[0];
     const k = renderKept({ bl: src.bl, head: colours ? [colours] : [], objects: raw }, bl, c.lw, o.color);
-    if (k.svg) c.bg.push({ z: -1e9, svg: k.svg }); // behind everything else, as in ChemDraw
+    c.bg.push(...k.parts); // behind the structures, in ChemDraw's order among the filled shapes
     if (k.minX !== Infinity) { ext(c, k.minX, k.minY); ext(c, k.maxX, k.maxY); }
   }
   if (o.showValenceErrors) {

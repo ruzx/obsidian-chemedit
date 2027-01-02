@@ -57,6 +57,7 @@ Double-click a structure in a note to edit it. The [guide](https://ruzx.github.i
 - Structures inside a sentence: `$smiles=CCO`, or the command *Draw new inline molecule*.
 - Files in a note, also with a size: `![[file.cdxml|400x300]]`.
 - A chemistry toolbar in Canvas and Excalidraw, and a 3D viewer.
+- 3D in notes: `![[file.xyz]]`, or any structure file as `![[file.mol|3d]]`. Shapes are optimized with MMFF94 or with the built-in GFN2-xTB (in vacuum), without other programs and without internet.
 - Edits `.mol`, `.rxn`, `.cdxml`, `.ket` and `.sdf`. Reads ChemDraw `.cdx`, DataWarrior `.dwar` and ChemDraw drawings inside Word, PowerPoint and Excel files. Sequences (FASTA, HELM and others) open in Ketcher's macromolecule mode.
 
 ### Lab notebook

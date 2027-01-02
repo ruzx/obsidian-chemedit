@@ -3,7 +3,7 @@ import { RangeSetBuilder } from "@codemirror/state";
 import { EditorView, ViewPlugin, ViewUpdate, WidgetType, Decoration, DecorationSet } from "@codemirror/view";
 import { TFile } from 'obsidian';
 import type ChemEditPlugin from './main';
-import { extractDataFromSvg, namespaceSvgIds, setSvg } from './utils';
+import { EXTS_3D, extractDataFromSvg, namespaceSvgIds, setSvg } from './utils';
 
 // ============================================================================
 // INLINE WIDGET DEFINITION
@@ -35,7 +35,7 @@ class ChemInlineWidget extends WidgetType {
                 if (entry.isIntersecting) {
                     obs.disconnect(); // Only trigger once, then disconnect to free memory
                     
-                    window.requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(() => { void (async () => {
                         if (this.type === 'smiles') { 
                             // Note: `plugin.renderMoleculeToPreview` is a delegated method in main.ts
                             // which automatically checks the LRU cache first!
@@ -79,7 +79,7 @@ class ChemInlineWidget extends WidgetType {
                                 wrapper.setText('❌'); 
                             }
                         }
-                    });
+                    })(); });
                 }
             });
         }, { rootMargin: '50px' }); // Starts rendering 50px before it scrolls onto the screen
@@ -122,7 +122,7 @@ export function buildLivePreviewPlugin(plugin: ChemEditPlugin) {
                 const text = view.state.doc.sliceString(from, to); 
                 let match; 
                 
-                const escapeRegex = (s: string) => s.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+                const escapeRegex = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
                 const regexSrc: string[] = []; 
                 if (prefixSmiles) regexSrc.push(`(?:${escapeRegex(prefixSmiles)}[^\\s]+)`); 
                 if (prefixMol) regexSrc.push(`(?:${escapeRegex(prefixMol)}[^\\s]+)`); 
@@ -151,7 +151,7 @@ export function buildLivePreviewPlugin(plugin: ChemEditPlugin) {
         processEmbeds(view: EditorView) {
             // Allows native file embeds (![[molecule.mol]]) to render perfectly inside CodeMirror
             const embeds = view.dom.querySelectorAll('.internal-embed'); 
-            const activeExts = plugin.getSupportedExts();
+            const activeExts = [...plugin.getSupportedExts(), ...EXTS_3D];
             
             embeds.forEach(embed => {
                 const src = embed.getAttribute('src'); 
@@ -163,7 +163,7 @@ export function buildLivePreviewPlugin(plugin: ChemEditPlugin) {
                 if (hasExt) { 
                     if (embed.hasAttribute('data-chem-preview-done')) return; 
                     embed.setAttribute('data-chem-preview-done', 'true'); 
-                    plugin.renderer.injectNativeEmbed(embed as HTMLElement, src, ""); 
+                    void plugin.renderer.injectNativeEmbed(embed as HTMLElement, src, ""); 
                 }
             });
         }

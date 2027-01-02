@@ -1,12 +1,13 @@
 // A stock or compound list kept as one file: CSV / TSV, Excel or DataWarrior .dwar.
 // Read once, then searched by text, structure, formula or mass. No Obsidian code here.
 import { parseIdcode } from "./idcode";
+import { fingerprint, hasSmarts, similarity } from "./smarts";
 import { prepareSearch, matchPrepared, computeProperties, type SearchMol } from "./props";
 import { docToSmiles } from "./index";
 import { parseSmiles } from "./smiles";
 import { layoutDoc } from "./layout";
 import type { ChemDoc } from "./model";
-import type { LabQuery, MatchKind, StructMode } from "./search";
+import { SIMILAR, type LabQuery, type MatchKind, type StructMode } from "./search";
 import { isCas, type Reagent } from "./reagents";
 import { readDelimited, readXlsx } from "../attach/xlsx";
 
@@ -143,7 +144,8 @@ export interface StockHits { rows: StockRow[]; kind: MatchKind | null; compounds
 
 /** Search a list. Works in short pieces so that typing and scrolling stay smooth; `stop` ends an outdated search. */
 export async function searchStock(list: StockList, q: LabQuery, mode: StructMode, opts: { place?: string; stop?: () => boolean; /** lets the screen catch up */ pause?: () => Promise<void> } = {}): Promise<StockHits | null> {
-  const query = q.struct ? prepareSearch(q.struct) : null, chem = !!(query || q.formula || q.mass);
+  const query = q.struct ? prepareSearch(q.struct) : null, chem = !!(query || q.pattern || q.formula || q.mass);
+  const print = query && mode === "similar" ? fingerprint(query) : null, like = (r: StockRow) => { const m = molOf(r); return m && print ? similarity(fingerprint(m.search), print) : 0; };
   const answer = new Map<string, boolean>(), byText: StockRow[] = [], byMol: StockRow[] = [];
   let kind: MatchKind | null = null, unreadable = 0, t0 = Date.now();
   const words = q.words;
@@ -158,16 +160,19 @@ export async function searchStock(list: StockList, q: LabQuery, mode: StructMode
     if (yes === undefined) {
       const m = molOf(r);
       if (!m) { yes = false; unreadable++; }
+      else if (print) yes = like(r) >= SIMILAR;
+      else if (q.pattern) yes = hasSmarts(m.search, q.pattern);
       else if (query) yes = mode === "exact" ? sameMol(m, query, q, r) : matchPrepared(m.search, query);
       else if (q.formula) yes = m.formula.replace(/[+-]\d*$|\d*[+-]$/, "") === q.formula;
       else yes = Math.abs(m.mw - q.mass!.value) <= q.mass!.tol || Math.abs(m.exact - q.mass!.value) <= q.mass!.tol;
       answer.set(k, yes);
       if (Date.now() - t0 > 12) { await opts.pause?.(); t0 = Date.now(); }
     }
-    if (yes) { byMol.push(r); kind = query ? mode : q.formula ? "formula" : "mass"; }
+    if (yes) { byMol.push(r); kind = query ? mode : q.pattern ? "pattern" : q.formula ? "formula" : "mass"; }
   }
   // the smallest molecules first: they are closest to what was drawn
-  if (query) byMol.sort((a, b) => (molOf(a)?.search.doc.atoms.length ?? 0) - (molOf(b)?.search.doc.atoms.length ?? 0) || a.name.localeCompare(b.name));
+  if (print) { const at = new Map(byMol.map((r) => [r, like(r)])); byMol.sort((a, b) => at.get(b)! - at.get(a)! || a.name.localeCompare(b.name)); }
+  else if (query) byMol.sort((a, b) => (molOf(a)?.search.doc.atoms.length ?? 0) - (molOf(b)?.search.doc.atoms.length ?? 0) || a.name.localeCompare(b.name));
   const rows = [...byMol, ...byText];
   return { rows, kind, compounds: new Set(rows.map((r) => keyOf(r) || r.cas || r.name)).size, unreadable };
 }

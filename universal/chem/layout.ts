@@ -1,5 +1,6 @@
 // 2D coordinate generation (bond length = 1, y down).
 
+import { VALENCES, atomicNumber } from "./elements";
 import { Atom, ChemDoc, Graph, buildGraph, components, newId, docBBox, translateDoc } from "./model";
 import { findRings, RingInfo } from "./rings";
 import { parityFromDrawing, sameSide, ecRanks, isStereoDoubleBond } from "./stereo";
@@ -468,6 +469,42 @@ function foldRingBond(g: Graph, b: ChemDoc["bonds"][number], ra: number, rb: num
   b.stereo = 4;
 }
 
+/** A bond between a metal and a labelled ligand atom (Cl, N, P) gets longer, or nothing of it shows between the two labels. */
+function roomAtMetals(g: Graph, ri: RingInfo, comp: number[]) {
+  for (const id of comp) {
+    const m = g.atomById.get(id)!;
+    if (m.label || m.el === "*" || VALENCES[m.el] || atomicNumber(m.el) < 20) continue;
+    for (const { nb, bond } of g.adj.get(id)!) {
+      const a = g.atomById.get(nb)!;
+      if (ri.ringBonds.has(bond.id) || (a.el === "C" && !a.label && !a.charge)) continue;
+      const side = [nb], seen = new Set([id, nb]), d = norm(a.x - m.x, a.y - m.y);
+      for (let i = 0; i < side.length; i++) for (const x of g.adj.get(side[i])!) if (!seen.has(x.nb)) { seen.add(x.nb); side.push(x.nb); }
+      for (const k of side) { const p = g.atomById.get(k)!; p.x += d.x * 0.35; p.y += d.y * 0.35; }
+    }
+  }
+}
+
+/** A double bond whose sides the SMILES leaves open is drawn trans: the larger groups on opposite sides. */
+function preferTrans(doc: ChemDoc, g: Graph, ri: RingInfo, comp: number[]) {
+  const inComp = new Set(comp);
+  const size = (from: number, not: number) => {
+    const seen = new Set([not, from]), q = [from];
+    for (let i = 0; i < q.length; i++) for (const { nb } of g.adj.get(q[i])!) if (!seen.has(nb)) { seen.add(nb); q.push(nb); }
+    return q.length;
+  };
+  for (const b of doc.bonds) {
+    if (b.order !== 2 || b.ez || b.stereo || !inComp.has(b.a) || ri.ringBonds.has(b.id)) continue;
+    const end = (u: number, v: number) => {
+      const nbs = g.adj.get(u)!.filter((x) => x.nb !== v);
+      if (!nbs.length || nbs.some((x) => x.bond.order !== 1)) return null; // =CH2, C=O, allene
+      const s = nbs.map((x) => size(x.nb, u));
+      return s.length === 2 && s[0] === s[1] ? null : nbs[s.length === 2 && s[1] > s[0] ? 1 : 0].nb;
+    };
+    const ra = end(b.a, b.b), rb = ra === null ? null : end(b.b, b.a);
+    if (ra !== null && rb !== null) b.ez = { ra, rb, cis: false };
+  }
+}
+
 /** Apply E/Z requests by reflecting substituent subtrees. */
 function applyEZ(doc: ChemDoc, g: Graph) {
   for (const b of doc.bonds) {
@@ -541,7 +578,9 @@ export function layoutDoc(doc: ChemDoc, opts: LayoutOptions = {}) {
   const comps = components(doc, g);
   for (const c of comps) {
     layoutComponent(doc, g, ri, c);
+    preferTrans(doc, g, ri, c);
     applyEZ(doc, g);
+    roomAtMetals(g, ri, c);
     resolveClashes(doc, g, ri, c);
     orientComponent(g, c);
   }
@@ -620,6 +659,7 @@ export function cleanComponents(doc: ChemDoc, atomIds: Set<number> | null) {
     for (const id of c) for (const { bond } of g.adj.get(id)!) if (bond.stereo === 1 || bond.stereo === 6) bond.stereo = 0;
     layoutComponent(doc, g, ri, c);
     applyEZ(doc, g);
+    roomAtMetals(g, ri, c);
     resolveClashes(doc, g, ri, c);
     orientComponent(g, c);
     moveComp(g, c, cx, cy);

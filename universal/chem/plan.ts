@@ -244,7 +244,7 @@ const attrText = (a: Record<string, string>) => {
 };
 
 export function edgeArrow(e: Pick<PlanEdge, "kind" | "label" | "reagents" | "yield">): string {
-  const lab = [...(e.reagents ?? []).map((s) => "smiles:" + s), e.label?.replace(/\n/g, " ").replace(/\[([^\[\]]*)\]|[\[\]]/g, (m: string, inner?: string) => inner !== undefined ? m : " ")].filter(Boolean).join(" + ") + (e.yield ? ` @${e.yield}` : "");
+  const lab = [...(e.reagents ?? []).map((s) => "smiles:" + s), e.label?.replace(/\n/g, " ").replace(/\[([^[\]]*)\]|[[\]]/g, (m: string, inner?: string) => inner !== undefined ? m : " ")].filter(Boolean).join(" + ") + (e.yield ? ` @${e.yield}` : "");
   const L = lab.trim();
   switch (e.kind) {
     case "dashed": return L ? ` -[${L}]..> ` : " ..> ";

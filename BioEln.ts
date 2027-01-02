@@ -1,5 +1,5 @@
 // BioEln.ts
-import { App, MarkdownView, Notice, Menu, parseYaml, stringifyYaml } from 'obsidian';
+import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { openOnline } from './universal/plugin/net';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
@@ -22,7 +22,7 @@ export class BioCalculator {
                 const name = c.name?.toLowerCase() || '';
                 if (name.includes('water') || name.includes('h2o')) { waterIdx = i; return; }
 
-                if (c.volume_ul !== undefined && c.volume_ul !== null) { } 
+                if (c.volume_ul !== undefined && c.volume_ul !== null) { /* not needed here */ } 
                 else if (c.stock && c.final) {
                     const stockVal = parseFloat(String(c.stock).replace(/[^\d.-]/g, ''));
                     const finalVal = parseFloat(String(c.final).replace(/[^\d.-]/g, ''));
@@ -543,7 +543,7 @@ export class BioElnRenderer {
                                 yamlObj = BioCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.replaceChildren(...originalNodes); }
+                            } catch  { target.replaceChildren(...originalNodes); }
                         } else { target.replaceChildren(...originalNodes); }
                     };
 
@@ -574,7 +574,7 @@ export class BioElnRenderer {
                                 yamlObj = BioCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) {}
+                            } catch  { /* not needed here */ }
                         }
                     });
                 });
@@ -595,7 +595,7 @@ export class BioElnRenderer {
             if (data.type === 'oligo_analyzer' && data.sequence) {
                 createActionBarBtn("🔍 BLAST", () => openOnline(`https://blast.ncbi.nlm.nih.gov/Blast.cgi?PAGE=Nucleotides&QUERY=${data.sequence}`));
                 createActionBarBtn("📄 FASTA", () => {
-                    navigator.clipboard.writeText(`>${data.title || 'Sequence'}\n${data.sequence}`);
+                    void navigator.clipboard.writeText(`>${data.title || 'Sequence'}\n${data.sequence}`);
                     new Notice("Copied as FASTA format!");
                 });
             } else if (data.type === 'pcr') {
@@ -621,7 +621,7 @@ export class BioElnRenderer {
                     txt = `Protocol: ${data.title}\n`;
                     data.steps.forEach((s:any, i:number) => txt += `${i+1}. [${s.done ? 'x' : ' '}] ${s.text}\n`);
                 }
-                navigator.clipboard.writeText(txt);
+                void navigator.clipboard.writeText(txt);
                 new Notice("Copied to clipboard!");
             });
 

@@ -29,7 +29,7 @@ const KetcherReact = ({ data, onInit, onChange }: Props) => {
 				structServiceProvider={structServiceProvider}
 				onInit={(ketcher: Ketcher) => {
                     // Try/Catch prevents malformed data from breaking the editor
-                    try { ketcher.setMolecule(data); } catch(e) {}
+                    try { void ketcher.setMolecule(data); } catch { /* not needed here */ }
 					const subscriber = ketcher.editor.subscribe("change", operations => { onChange() })
 					onInit(ketcher, subscriber);
 				}}

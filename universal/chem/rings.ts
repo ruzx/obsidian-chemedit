@@ -1,6 +1,6 @@
 // Ring perception (SSSR), ring systems and a simple aromaticity model.
 
-import { ChemDoc, Graph, buildGraph } from "./model";
+import { ChemDoc, Graph, buildGraph, valenceShare } from "./model";
 
 export interface RingInfo {
   rings: number[][]; // atom ids in cyclic order
@@ -186,7 +186,7 @@ export function perceiveAromaticity(d: ChemDoc, g: Graph, ri: RingInfo) {
     const a = g.atomById.get(aid)!;
     let dblIn = false, dblOut = false, sum = 0;
     for (const { nb, bond } of g.adj.get(aid)!) {
-      sum += bond.order;
+      sum += valenceShare(g, bond, aid);
       if (bond.order === 2) {
         if (ringSet.has(nb) || ringAtomSet.has(nb) && ri.ringBonds.has(bond.id)) dblIn = true;
         else dblOut = true;
@@ -194,7 +194,7 @@ export function perceiveAromaticity(d: ChemDoc, g: Graph, ri: RingInfo) {
       if (bond.order === 3) return -1;
     }
     if (dblIn) return 1;
-    if (dblOut) return a.el === "C" || a.el === "S" ? 0 : -1;
+    if (dblOut) return a.el === "C" ? 0 : -1;
     if (a.el === "C") return a.charge === -1 ? 2 : a.charge === 1 ? 0 : -1;
     if (a.el === "B") return 0;
     if (["N", "P", "As"].includes(a.el)) return sum <= 3 && a.charge === 0 ? 2 : -1;

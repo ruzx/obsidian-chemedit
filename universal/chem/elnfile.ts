@@ -49,7 +49,7 @@ export function isoLocal(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${o < 0 ? "-" : "+"}${p(Math.floor(a / 60))}:${p(a % 60)}`;
 }
 /** A name that is allowed in every file system. */
-export const safeName = (s: string) => s.replace(/[\\/:*?"<>|#%\u0000-\u001f]/g, "-").replace(/[. ]+$/, "").trim() || "file";
+export const safeName = (s: string) => s.replace(/[\\/:*?"<>|#%\p{Cc}]/gu, "-").replace(/[. ]+$/, "").trim() || "file";
 
 const CRATE = "https://w3id.org/ro/crate/1.2", ELN = "https://purl.archive.org/purl/elnconsortium/eln-spec/1.2+20260923";
 

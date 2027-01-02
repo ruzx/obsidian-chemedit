@@ -2,7 +2,7 @@
 import { Notice, TFile, ItemView, setIcon, moment } from 'obsidian';
 import { askOnline, openOnline } from './universal/plugin/net';
 import type ChemEditPlugin from './main';
-import { extractDataFromSvg, embedDataInSvg } from './main';
+import { extractDataFromSvg } from './main';
 import { saveStructureFile } from './ChemDrawFiles';
 import { calculateMwOffline } from './SharedEln';
 import { placeOnCanvas } from './universal/plugin/canvasplace';
@@ -70,10 +70,10 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
             toolsContainer.appendChild(btn);
         };
 
-        createBtn("hexagon", "Draw Structure (Select text like 'Aspirin' first to auto-convert)", true, () => handleCanvasAction(plugin, view, 'draw'));
-        createBtn("info", "Extract Properties & IUPAC Name", false, () => handleCanvasAction(plugin, view, 'props'));
-        createBtn("copy", "Copy SMILES to Clipboard", false, () => handleCanvasAction(plugin, view, 'copy'));
-        createBtn("globe", "Search molecule on PubChem", false, () => handleCanvasAction(plugin, view, 'web'));
+        createBtn("hexagon", "Draw Structure (Select text like 'Aspirin' first to auto-convert)", true, () => void handleCanvasAction(plugin, view, 'draw'));
+        createBtn("info", "Extract Properties & IUPAC Name", false, () => void handleCanvasAction(plugin, view, 'props'));
+        createBtn("copy", "Copy SMILES to Clipboard", false, () => void handleCanvasAction(plugin, view, 'copy'));
+        createBtn("globe", "Search molecule on PubChem", false, () => void handleCanvasAction(plugin, view, 'web'));
     }
 
     if (!container.dataset.chemeditDblClick) {
@@ -86,7 +86,7 @@ function injectCanvasUI(plugin: ChemEditPlugin) {
                 const selectedNodes = Array.from(canvas.selection);
                 if (selectedNodes.length === 1) {
                     const node = selectedNodes[0] as any;
-                    if (node.file) handleCanvasAction(plugin, view, 'draw', true, node);
+                    if (node.file) void handleCanvasAction(plugin, view, 'draw', true, node);
                 }
             }, 50);
         }, true);
@@ -118,11 +118,11 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
             const textVal = node.text.trim();
             if (plugin.settings.onlineLookup) new Notice("Resolving Structure from Web...");
             let smi = textVal;
-            if (!/^[A-Za-z0-9@+\-\[\]\(\)\\\/=#%]+$/.test(textVal) || !/[CNOcno]/.test(textVal)) {
+            if (!/^[A-Za-z0-9@+\-[\]()\\/=#%]+$/.test(textVal) || !/[CNOcno]/.test(textVal)) {
                 if (plugin.settings.onlineLookup) try {
                     const opsin = await askOnline(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(textVal)}.smi`);
                     if (opsin.status === 200) smi = opsin.text.trim();
-                } catch(e) {}
+                } catch { /* not needed here */ }
             }
             initialData = smi;
             nodeToUpdate = node;
@@ -151,10 +151,10 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
     if (actionType === 'copy' || actionType === 'web' || actionType === 'props') {
         new Notice("Processing structure...", 1000);
         try { smilesData = await plugin.api.ketcher.convertFormat(initialData, 'smiles'); } 
-        catch (e) { new Notice("Failed to convert structure."); return; }
+        catch  { new Notice("Failed to convert structure."); return; }
     }
 
-    if (actionType === 'copy') { navigator.clipboard.writeText(smilesData); new Notice("SMILES Copied!"); return; }
+    if (actionType === 'copy') { void navigator.clipboard.writeText(smilesData); new Notice("SMILES Copied!"); return; }
     if (actionType === 'web') { openOnline(`https://pubchem.ncbi.nlm.nih.gov/#query=${encodeURIComponent(smilesData)}`); return; }
 
     if (actionType === 'props') {
@@ -164,7 +164,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
         if (plugin.settings.onlineLookup) try {
             const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(smilesData)}/property/IUPACName/JSON`);
             if (res.status === 200) iupac = res.json.PropertyTable.Properties[0].IUPACName;
-        } catch(e) {}
+        } catch { /* not needed here */ }
 
         if (props && props.mw > 0) {
             const text = `${iupac ? `**Name:** ${iupac}\n` : ''}**Formula:** ${props.formula}\n**MW:** ${props.mw.toFixed(2)}`;
@@ -181,7 +181,7 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
     if (actionType === 'draw') {
         // a .mol or .cdxml file is saved in its own format, never as a picture
         const ext = isEdit && tfile ? tfile.extension.toLowerCase() : "svg";
-        plugin.api.ketcher.openEditor(initialData, ext, async (newData, isFile, newFormat) => {
+        plugin.api.ketcher.openEditor(initialData, ext, (newData, isFile, newFormat) => { void (async () => {
             if (isFile) { new Notice("Cannot 'Save as file' from Canvas mode."); return; }
 
             if (isEdit && tfile && ext !== "svg") {
@@ -272,6 +272,6 @@ async function handleCanvasAction(plugin: ChemEditPlugin, view: any, actionType:
                 }
                 canvas.requestSave();
             }
-        });
+        })(); });
     }
 }

@@ -14,6 +14,9 @@ export interface UniSettings {
   plan: { skin: string; edges: string; density: string; formula: string; layout: string };
   lastSystem?: { phase: string; a: string; b: string; ratio: string; additive: string };
   simpleMode: boolean;
+  inlineSmilesPrefix: string;
+  model3dStyle: "ball" | "stick" | "space" | "wire"; model3dHydrogens: boolean; model3dHeight: number; model3dColours: "soft" | "cpk";
+  optimize3d: boolean; xtbPath: string; xtbSolvent: string; files3d: "auto" | "never";
   [k: string]: unknown;
 }
 

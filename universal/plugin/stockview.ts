@@ -85,7 +85,7 @@ export class StockPanel extends Component {
       drawBtn = bar.createEl("button", { cls: "ce-lab-quickbtn mod-cta" });
       setIcon(drawBtn.createSpan(), "hexagon"); drawBtn.createSpan({ text: "Search by structure" });
       const mode = bar.createEl("select", { cls: "dropdown", attr: { "aria-label": "Structure match" } });
-      mode.createEl("option", { value: "substructure", text: "Contains it" }); mode.createEl("option", { value: "exact", text: "Exactly it" });
+      mode.createEl("option", { value: "substructure", text: "Contains it" }); mode.createEl("option", { value: "exact", text: "Exactly it" }); mode.createEl("option", { value: "similar", text: "Similar to it" });
       mode.value = this.mode;
       mode.onchange = () => { this.mode = mode.value as StructMode; void go(); };
     }
@@ -112,9 +112,9 @@ export class StockPanel extends Component {
       const t = await searchStock(list, q, this.mode, { place: this.place, stop: () => n !== this.run, pause: () => new Promise((r) => { window.setTimeout(r, 0); }) });
       window.clearTimeout(late);
       if (!t || n !== this.run) return;
-      const all = !q.words.length && !q.struct && !this.place;
+      const all = !q.words.length && !q.struct && !q.pattern && !this.place;
       count.setText(all ? `${list.rows.length} entries, ${list.structures} with a structure`
-        : `${t.rows.length} of ${list.rows.length} entries${t.kind ? ` · ${t.compounds} compounds · by ${t.kind === "exact" ? "exact structure" : t.kind}` : ""}${t.unreadable ? ` · ${t.unreadable} structures could not be read` : ""}`);
+        : `${t.rows.length} of ${list.rows.length} entries${t.kind ? ` · ${t.compounds} compounds · by ${t.kind === "exact" ? "exact structure" : t.kind === "similar" ? "similarity, the most similar first" : t.kind === "pattern" ? "SMARTS pattern" : t.kind}` : ""}${t.unreadable ? ` · ${t.unreadable} structures could not be read` : ""}${q.problem ? ` · ${q.problem}` : ""}`);
       this.table(body, list, t.rows);
     };
     let timer = 0;
@@ -251,7 +251,7 @@ export function stockMenu(plugin: ChemEditPlugin, menu: Menu, file: unknown) {
 /** One line per list with its number of hits, for the search over the whole lab. */
 export async function stockSummary(plugin: ChemEditPlugin, el: HTMLElement, text: string, struct: ChemDoc | null, mode: StructMode, open: (page: StockPage, f: TFile) => void) {
   const q = parseLabQuery(text, struct);
-  if (!q.words.length && !q.struct) return;
+  if (!q.words.length && !q.struct && !q.pattern) return;
   for (const page of ["inventory", "compounds"] as const) for (const f of stockFiles(plugin, page)) {
     let hits;
     try { hits = await searchStock(await loadStock(plugin, f), q, mode, { stop: () => !el.isConnected, pause: () => new Promise((r) => { window.setTimeout(r, 0); }) }); } catch { continue; }

@@ -3,6 +3,7 @@ import process from "node:process";
 import fs from "node:fs";
 import { builtinModules } from "node:module";
 import { i18nPlugin } from "./universal/i18n/i18n-plugin.mjs";
+import { workerPlugin } from "./universal/plugin/worker-plugin.mjs";
 
 const prod = process.argv[2] === "production";
 
@@ -91,6 +92,6 @@ esbuild
         sourcemap: prod ? false : "inline", 
         treeShaking: true,
         outfile: "main.js",
-        plugins: [i18nPlugin({ dirs: ["."], runtime: "universal/i18n/i18n.ts" }), mockFsPlugin, removeDynamicCodePlugin],
+        plugins: [workerPlugin(), i18nPlugin({ dirs: ["."], runtime: "universal/i18n/i18n.ts" }), mockFsPlugin, removeDynamicCodePlugin],
     })
     .catch(() => process.exit(1));

@@ -26,7 +26,9 @@ const ALIAS: Record<string, string> = { elnFolder: "elnDirectory", elnMediaFolde
 /** Defaults for Universal settings that the Ketcher plugin has never had. */
 export const UNI_DEFAULTS = {
   bondLength: 22, colorAtoms: true, maxWidth: 640, maxHeight: 420, photoMaxPx: 1600,
-  elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", backupEvery: "off", backupFolder: "", stockLists: true, chemPaste: "auto", charMetrics: "hnmr, cnmr, hrms, ir, mp",
+  elnTemplate: "classic", elnLockCompleted: true, userName: "", elnFolderNotes: false, elnInboxFolder: "ELN/Inbox", elnInboxAuto: true, elnPhotoOcr: true, elnShowFiles: true, elnProcedure: true, elnSimple: false, elnRecord: true, recordStamp: "", recordStampUrl: "", backupEvery: "off", backupFolder: "", stockLists: true, chemPaste: "auto",
+  model3dStyle: "ball", model3dHydrogens: true, model3dHeight: 300, model3dColours: "soft", optimize3d: true, xtbPath: "", xtbSolvent: "water", files3d: "auto",
+  charMetrics: "hnmr, cnmr, hrms, ir, mp",
   plan: { skin: "auto", edges: "curved", density: "comfortable", formula: "auto", layout: "LR" },
 } as const;
 
@@ -115,7 +117,7 @@ export function createUniHost(plugin: ChemEditPlugin): UniPlugin {
     extraReagents: async (): Promise<Reagent[]> => (await getCompoundLibrary(plugin)).map((c) => ({ name: c.name, smiles: c.smiles, src: "Library" as const, extra: "library file" })),
 
     newExperiment(folder?: string, data: ElnData = { reactants: [], products: [] }) {
-      const dir = folder ?? (host.settings.elnFolder as string);
+      const dir = folder ?? (host.settings.elnFolder);
       const suggestion = nextExperimentCode(plugin.app, dir, plugin.settings.elnPrefix || "EXP");
       new PromptModal(plugin.app, "New experiment", "Experiment code", suggestion, async (code) => {
         const f = await host.createExperiment(data, dir, code);
@@ -125,7 +127,7 @@ export function createUniHost(plugin: ChemEditPlugin): UniPlugin {
     },
 
     async createExperiment(data: ElnData, folder?: string, code?: string): Promise<TFile> {
-      const dir = folder ?? (host.settings.elnFolder as string);
+      const dir = folder ?? (host.settings.elnFolder);
       const c = code ?? nextExperimentCode(plugin.app, dir, plugin.settings.elnPrefix || "EXP");
       const sections = (plugin.settings.elnSections || "").split(",").map((x) => x.trim()).filter(Boolean);
       return createExperimentFile(plugin.app, dir, c, experimentTemplate(c, isoDate(), data, sections, host.settings.elnSimple ? "simple" : host.settings.elnTemplate));

@@ -102,7 +102,7 @@ export class PlateView {
       del.onclick = () => { if (fac.levels.length <= 1) { new Notice("Keep at least one"); return; } fac.levels.splice(i, 1); this.commit(); };
     });
     const add = wrap.createEl("button", { cls: "ce-pl-add", text: "+ Add" });
-    add.onclick = () => { fac.levels.push({ name: "" } as HLevel); this.commit(); };
+    add.onclick = () => { fac.levels.push({ name: "" }); this.commit(); };
   }
 
   // ---------- step 2: in every well ----------
@@ -206,7 +206,7 @@ export class PlateView {
       const rc = this.recipeFor(r.f);
       for (const w of rc.warnings) warn.add(w);
       if (rc.solventUl != null) solvent += rc.solventUl;
-      for (const ln of rc.lines as Line[]) {
+      for (const ln of rc.lines) {
         const e = agg.get(ln.name) ?? { name: ln.name, mg: null, ul: null, n: 0, how: ln.how, warn: ln.warn };
         if (ln.mg != null) e.mg = (e.mg ?? 0) + ln.mg;
         if (ln.ul != null) e.ul = (e.ul ?? 0) + ln.ul;

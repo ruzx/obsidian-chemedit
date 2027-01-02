@@ -3,10 +3,10 @@ import { isLocked } from './universal/chem/elnlock';
 import { askOnline } from './universal/plugin/net';
 import { parseAny, computeProperties } from './universal/chem/index';
 import { lockedNotice } from './universal/plugin/elnguard';
-import { App, Modal, Notice, MarkdownView, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
+import { App, Modal, Notice, TFile, Menu, FuzzySuggestModal, parseYaml, stringifyYaml, moment } from 'obsidian';
 import { takeStandardPhoto, saveMediaFile, TlcModal } from './SharedMedia';
 import { ChemDataEngine } from './ChemDataEngine';
-import { createFile, setHtml, getMarkdownViewForPath, sameBlock } from './utils';
+import { createFile, pubchemSmiles, setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 import { showChemicalContextMenu } from './SharedContextMenu';
 
 // ------------------------------------------------------------------
@@ -18,7 +18,7 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
         
         // 1. Strip stereobonds globally right away. 
         // They do not affect MW/Formula, but they cause parsing bugs in OpenChemLib and PubChem APIs.
-        const sForMw = cleanSmiles.replace(/[\/\\]/g, '');
+        const sForMw = cleanSmiles.replace(/[/\\]/g, '');
 
         // 2. FAST PATH: OpenChemLib (Instant, synchronous)
         // This entirely skips the "Calculating..." 5-second wait by evaluating MW in <1ms
@@ -82,13 +82,13 @@ export async function calculateMwOffline(smiles: string, plugin?: any): Promise<
             }
         }
 
-    } catch(e) {}
+    } catch { /* not needed here */ }
 
     // 4. ChemEdit's own engine. No website is asked, and a mass is never guessed: 0 means "not known".
     try {
         const p = computeProperties(parseAny(smiles.split(' |')[0].trim(), 'smiles'), 'all');
         if (p && p.mw > 0) return { mw: p.mw, formula: p.formula };
-    } catch(e) {}
+    } catch { /* not needed here */ }
     return { mw: 0, formula: "Unknown" };
 }
 
@@ -135,7 +135,7 @@ export async function getCompoundLibrary(plugin: any): Promise<{name: string, sm
                 if (listMatch) results.push({name: listMatch[1].trim(), smiles: listMatch[2].trim()});
             }
             if (results.length > 0) return results;
-        } catch (e) {}
+        } catch  { /* not needed here */ }
     }
     return DEFAULT_LIBRARY;
 }
@@ -400,7 +400,7 @@ export class SharedElnRenderer {
                                     view.editor.setCursor(cursor);
                                 }, 15);
                                 
-                            } catch (err) { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
+                            } catch  { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                         } else { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                     };
 
@@ -513,7 +513,7 @@ export class SharedElnRenderer {
                     if (!info) return;
                     if (!sameBlock(view, ctx, info)) return;
                     const blockText = view.editor.getRange({line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                    try { const yamlObj = parseYaml(blockText); mutate(yamlObj); view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0}); } catch (err) {}
+                    try { const yamlObj = parseYaml(blockText); mutate(yamlObj); view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0}); } catch  { /* not needed here */ }
                 };
                 menu.addItem((item) => item.setTitle("Mark as Planned").setIcon("calendar").onClick(() => updateYamlState(y => y.status = "Planned")));
                 menu.addItem((item) => item.setTitle("Mark as Running").setIcon("play").onClick(() => updateYamlState(y => y.status = "Running")));
@@ -540,21 +540,21 @@ export class SharedElnRenderer {
             });
 
             createBtn("📷 Photo", "Add Photo", () => {
-                takeStandardPhoto(async (buffer, ext) => {
+                takeStandardPhoto((buffer, ext) => { void (async () => {
                     const filename = `${filePrefix}Photo_${moment().format("HHmmss")}.${ext}`;
                     const link = await saveMediaFile(this.plugin.app, buffer, this.plugin.settings.mediaSavePath, filename);
                     appendSmart(`\n![[${link}]]\n`, "Photo"); new Notice(`Added ${filename}`);
-                });
+                })(); });
             });
 
             createBtn("🧪 TLC", "Add Digital TLC", () => {
-                new TlcModal(this.plugin.app, async (pngData, rfData) => {
+                new TlcModal(this.plugin.app, (pngData, rfData) => { void (async () => {
                     const filename = `${filePrefix}TLC_${moment().format("HHmmss")}.png`;
                     const link = await saveMediaFile(this.plugin.app, pngData, this.plugin.settings.mediaSavePath, filename);
                     let md = `\n![[${link}]]\n\n| Spot | $R_f$ |\n|---|---|\n`;
                     rfData.forEach((s, i) => md += `| ${i+1} | **${s.rf.toFixed(2)}** |\n`);
                     appendSmart(md, "Analytical Data"); new Notice(`Added ${filename}`);
-                }).open();
+                })(); }).open();
             });
 			
 			// --- NEW: SHARE TO WEB BUTTON ---
@@ -586,11 +586,11 @@ export class SharedElnRenderer {
                     // Point to your exact GitHub Pages Viewer
                     const viewerUrl = `https://ruzx.github.io/elnviewer.html#eln=${b64}`;
 
-                    navigator.clipboard.writeText(viewerUrl);
+                    void navigator.clipboard.writeText(viewerUrl);
                     new Notice("🔗 Web link copied to clipboard!");
                     
                     // REMOVED window.open(viewerUrl, '_blank'); so it doesn't interrupt the user
-                } catch (e) {
+                } catch  {
                     new Notice("Failed to generate share link.");
                 }
             });
@@ -600,7 +600,7 @@ export class SharedElnRenderer {
                 let tsv = "Type\tName\tSMILES\tEq\tMW\tm [mg]\tn [mmol]\tV [mL]\tYield [%]\n";
                 data.reactants.forEach((r: any) => tsv += `Reactant\t${r.name||''}\t${r.smiles||''}\t${r.eq||'-'}\t${r.mw?.toFixed(2)||'-'}\t${r.mass?.toFixed(1)||'-'}\t${r.mmol?.toFixed(2)||'-'}\t${r.volume?.toFixed(3)||'-'}\t-\n`);
                 data.products.forEach((p: any) => tsv += `Product\t${p.name||''}\t${p.smiles||''}\t${p.eq||'-'}\t${p.mw?.toFixed(2)||'-'}\t${p.mass_isolated?.toFixed(1)||'-'}\t${p.mmol_isolated?.toFixed(2)||'-'}\t-\t${p.yield||'-'}\n`);
-                navigator.clipboard.writeText(tsv); new Notice("Table copied to clipboard! Paste into Excel.");
+                void navigator.clipboard.writeText(tsv); new Notice("Table copied to clipboard! Paste into Excel.");
             });
 
             createBtn("🗐 Clone", "Duplicate this experiment into a new file", () => {
@@ -613,7 +613,7 @@ export class SharedElnRenderer {
                 let info = ctx.getSectionInfo(el);
                 if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                 if (info) {
-                    new ElnMetaEditorModal(this.plugin.app, this.plugin, data, async (updatedYamlObj, shouldRename) => {
+                    new ElnMetaEditorModal(this.plugin.app, this.plugin, data, (updatedYamlObj, shouldRename) => { void (async () => {
                         const newYaml = stringifyYaml(updatedYamlObj);
                         if (!sameBlock(view, ctx, info, true)) return;
                         view.editor.replaceRange(`\`\`\`eln\n${newYaml}\`\`\``, {line: info.lineStart, ch: 0}, {line: info.lineEnd, ch: view.editor.getLine(info.lineEnd).length});
@@ -625,9 +625,9 @@ export class SharedElnRenderer {
                             try {
                                 await this.plugin.app.fileManager.renameFile(currentFile, newPath);
                                 new Notice(`File renamed to ${newName}.md`);
-                            } catch (e: any) { new Notice(`Note updated, but could not rename file.`); }
+                            } catch  { new Notice(`Note updated, but could not rename file.`); }
                         }
-                    }).open();
+                    })(); }).open();
                 }
             });
 
@@ -782,18 +782,18 @@ export class SharedElnRenderer {
             const attachStructure = (parent: HTMLElement, smiles: string, type: 'reactants'|'products', index: number, w: number, h: number) => {
                 parent.setCssStyles({ width: `${w}px` }); parent.setCssStyles({ height: `${h}px` }); parent.setCssStyles({ cursor: "pointer" }); parent.title = "Double-click to edit structure"; parent.setText("⏳");
                 
-                window.requestAnimationFrame(async () => {
+                window.requestAnimationFrame(() => { void (async () => {
                     const renderEl = await this.plugin.api.renderStructure(smiles, w, h);
                     parent.empty();
                     if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); parent.appendChild(renderEl); } 
                     else { parent.setText("❌"); }
-                });
+                })(); });
 
                 parent.addEventListener("contextmenu", (e) => {
                     if (smiles) {
                         try {
                                                         if (showChemicalContextMenu) showChemicalContextMenu(this.plugin, e, smiles);
-                        } catch(err) {}
+                        } catch { /* not needed here */ }
                     }
                 });
 
@@ -815,7 +815,7 @@ export class SharedElnRenderer {
                             delete yamlObj[type][index].mw; delete yamlObj[type][index].formula;
                             const newYaml = stringifyYaml(yamlObj);
                             view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                        } catch (err) { new Notice("Error updating ELN YAML."); }
+                        } catch  { new Notice("Error updating ELN YAML."); }
                     });
                 });
             };
@@ -843,7 +843,7 @@ export class SharedElnRenderer {
                 const currProductSmi = data.products[0].smiles?.trim() || "B";
 
                 for (const f of folderFiles) {
-                    const content = await this.plugin.app.vault.cachedRead(f as TFile);
+                    const content = await this.plugin.app.vault.cachedRead(f);
                     const bMatch = content.match(/```eln\s*\n([\s\S]*?)\n```/);
                     if (bMatch) {
                         try {
@@ -863,7 +863,7 @@ export class SharedElnRenderer {
                                     solvent: otherData.solvent || '-'
                                 });
                             }
-                        } catch(e) {}
+                        } catch { /* not needed here */ }
                     }
                 }
 
@@ -915,9 +915,9 @@ export class ElnGalleryRenderer {
         const match = source.match(/path:\s*['"]?(.*?)['"]?(?:\n|$)/);
         const folderPath = match ? match[1].trim() : "";
         
-        if (!folderPath) { el.createEl("div", { text: "⚠️ Please specify a folder path (e.g., path: Experiments/)", cls: "color-text-error" }); return; }
+        if (!folderPath) { el.createDiv({ text: "⚠️ Please specify a folder path (e.g., path: Experiments/)", cls: "color-text-error" }); return; }
         const folder = this.plugin.app.vault.getAbstractFileByPath(folderPath);
-        if (!folder || !('children' in folder)) { el.createEl("div", { text: `⚠️ Folder not found: ${folderPath}`, cls: "color-text-error" }); return; }
+        if (!folder || !('children' in folder)) { el.createDiv({ text: `⚠️ Folder not found: ${folderPath}`, cls: "color-text-error" }); return; }
 
         const files = folder.children.filter((f: any) => f instanceof TFile && f.extension.toLowerCase() === 'md');
         
@@ -989,15 +989,15 @@ export class ElnGalleryRenderer {
 
                 setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">⏳</span>`);
 
-                window.requestAnimationFrame(async () => {
+                window.requestAnimationFrame(() => { void (async () => {
                     try {
                         const previewEl = await this.plugin.api.renderStructure(dataToRender, 120, 100);
                         previewWrapper.empty();
                         if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
                         else { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); }
-                    } catch(e) { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
-                });
-            } catch(e) {}
+                    } catch { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
+                })(); });
+            } catch { /* not needed here */ }
         }
         
         countLabel.textContent = `${renderCount} experiments`;
@@ -1011,11 +1011,11 @@ export class ElnGalleryRenderer {
     async renderChemGallery(source: string, el: HTMLElement, ctx: any) {
         const match = source.match(/path:\s*['"]?(.*?)['"]?(?:\n|$)/);
         const folderPath = match ? match[1].trim() : "";
-        if (!folderPath) { el.createEl("div", { text: "⚠️ Please specify a folder path", cls: "color-text-error" }); return; }
+        if (!folderPath) { el.createDiv({ text: "⚠️ Please specify a folder path", cls: "color-text-error" }); return; }
         const folder = this.plugin.app.vault.getAbstractFileByPath(folderPath);
-        if (!folder || !('children' in folder)) { el.createEl("div", { text: `⚠️ Folder not found`, cls: "color-text-error" }); return; }
+        if (!folder || !('children' in folder)) { el.createDiv({ text: `⚠️ Folder not found`, cls: "color-text-error" }); return; }
 
-        const files = (folder as any).children.filter((f: any) => f instanceof TFile && f.extension.toLowerCase() === 'md');
+        const files = (folder).children.filter((f: any) => f instanceof TFile && f.extension.toLowerCase() === 'md');
         const container = el.createDiv({ cls: "chem-gallery-container" });
         container.setCssStyles({ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "15px", padding: "5px 0" });
 
@@ -1042,14 +1042,14 @@ export class ElnGalleryRenderer {
 
             card.onclick = () => this.plugin.app.workspace.getLeaf(false).openFile(file);
 
-            window.requestAnimationFrame(async () => {
+            window.requestAnimationFrame(() => { void (async () => {
                 try {
                     const previewEl = await this.plugin.api.renderStructure(dataToRender, 120, 100);
                     previewWrapper.empty();
                     if (previewEl) { previewEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); previewWrapper.appendChild(previewEl); } 
                     else { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); }
-                } catch(e) { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
-            });
+                } catch { setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">Invalid</span>`); } 
+            })(); });
         }
     }
 }
@@ -1108,7 +1108,7 @@ ${analyticalDataStr}`;
 
     try {
         const newFile = await createFile(app, finalPath, template);
-        app.workspace.getLeaf(false).openFile(newFile);
+        void app.workspace.getLeaf(false).openFile(newFile);
         new Notice(`Created new experiment: ${newFile.basename}`);
     } catch(e: any) {
         new Notice(`Error creating experiment: ${e.message}`);
@@ -1151,7 +1151,7 @@ export class CreateExperimentModal extends Modal {
         contentEl.createEl("h3", { text: "Create New Experiment" });
 
         const wrap = contentEl.createDiv({ attr: {style: "margin-bottom: 20px;"}});
-        wrap.createEl("div", { text: "Experiment Code (e.g. EXP-001)", cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:5px;"}});
+        wrap.createDiv({ text: "Experiment Code (e.g. EXP-001)", cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:5px;"}});
         
         const input = wrap.createEl("input", { type: "text", value: this.code, attr: {style: "width:100%;"} });
         input.onchange = (e: any) => this.code = e.target.value;
@@ -1201,7 +1201,7 @@ export class CloneExperimentModal extends Modal {
         contentEl.createEl("p", { text: "This will create a new file, copy the reaction scheme, and wipe the product yields for a fresh run.", cls: "color-text-muted", attr: {style:"font-size:13px; margin-top:0;"}});
 
         const wrap = contentEl.createDiv({ attr: {style: "margin-bottom: 20px;"}});
-        wrap.createEl("div", { text: "New Experiment Code", cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:5px;"}});
+        wrap.createDiv({ text: "New Experiment Code", cls: "color-text-muted", attr: {style: "font-size:12px; margin-bottom:5px;"}});
         const input = wrap.createEl("input", { type: "text", value: this.newCode, attr: {style: "width:100%;"} });
         input.onchange = (e: any) => this.newCode = e.target.value;
 
@@ -1249,7 +1249,7 @@ date: ${moment().format("YYYY-MM-DD")}
             this.close();
         };
 
-        input.addEventListener("keypress", (e: KeyboardEvent) => { if (e.key === "Enter") doClone(); });
+        input.addEventListener("keypress", (e: KeyboardEvent) => { if (e.key === "Enter") void doClone(); });
         cloneBtn.onclick = () => doClone();
 
         window.setTimeout(() => input.focus(), 50);
@@ -1273,15 +1273,15 @@ export class ElnMetaEditorModal extends Modal {
         try {
             const opsin = await askOnline(`https://opsin.ch.cam.ac.uk/opsin/${encodeURIComponent(name)}.smi`);
             if (opsin.status === 200) return opsin.text.trim();
-        } catch (e) {}
+        } catch  { /* not needed here */ }
         try {
             const cactus = await askOnline(`https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(name)}/smiles`);
             if (cactus.status === 200) return cactus.text.trim();
-        } catch (e) {}
+        } catch  { /* not needed here */ }
         try {
             const pubchem = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(name)}/property/IsomericSMILES/JSON`);
-            if (pubchem.status === 200) return pubchem.json.PropertyTable.Properties[0].IsomericSMILES;
-        } catch (e) {}
+            if (pubchem.status === 200) return pubchemSmiles(pubchem.json.PropertyTable.Properties[0]);
+        } catch  { /* not needed here */ }
         return "";
     }
     
@@ -1336,7 +1336,7 @@ export class ElnMetaEditorModal extends Modal {
             
             // USE SAFE API CALL!
             this.plugin.api.ketcher.openEditor(rxnStr, "smiles", (smi: string) => {
-                if (smi.includes('>')) this.processReactionSmiles(smi);
+                if (smi.includes('>')) void this.processReactionSmiles(smi);
                 else new Notice("Please draw a reaction arrow to split reactants and products.");
             });
         };
@@ -1351,7 +1351,7 @@ export class ElnMetaEditorModal extends Modal {
         const metaGrid = contentEl.createDiv({ attr: { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;" }});
         
         const addInput = (parent: HTMLElement, label: string, key: string, placeholder = "") => {
-            const wrap = parent.createDiv(); wrap.createEl("div", { text: label, cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
+            const wrap = parent.createDiv(); wrap.createDiv({ text: label, cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
             const inp = wrap.createEl("input", { type: "text", value: this.data[key] || "", attr: { style: "width:100%;", placeholder } });
             inp.onchange = (e: any) => this.data[key] = e.target.value;
         };
@@ -1360,7 +1360,7 @@ export class ElnMetaEditorModal extends Modal {
         addInput(metaGrid, "Project Name", "project");
         
         const statusWrap = metaGrid.createDiv(); 
-        statusWrap.createEl("div", { text: "Status", cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
+        statusWrap.createDiv({ text: "Status", cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
         const statusSelect = statusWrap.createEl("select", { attr: { style: "width:100%; padding: 4px; border-radius: 4px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); color: var(--text-normal);" }});
         ["None", "Planned", "Running", "Completed", "Failed"].forEach(opt => {
             const o = statusSelect.createEl("option", { text: opt, value: opt === "None" ? "" : opt });
@@ -1387,7 +1387,7 @@ export class ElnMetaEditorModal extends Modal {
                 const lrRadio = lrWrap.createEl("input", { type: "radio", value: idx.toString(), attr: { name: "limiting_reagent" } });
                 if (item.is_limiting) lrRadio.checked = true;
                 lrRadio.onchange = () => { this.data.reactants.forEach((r:any) => r.is_limiting = false); item.is_limiting = true; this.render(); };
-                lrWrap.createEl("span", { text: "LIMITING", attr: {style: "background: var(--interactive-accent); color: var(--text-on-accent); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold;"}});
+                lrWrap.createSpan({ text: "LIMITING", attr: {style: "background: var(--interactive-accent); color: var(--text-on-accent); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold;"}});
             }
 
             const actionRow = row.createDiv({ attr: { style: "display: flex; gap: 6px; justify-content: flex-start; flex-wrap: wrap;" }});
@@ -1433,7 +1433,7 @@ export class ElnMetaEditorModal extends Modal {
                     try {
                         const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/property/Title/JSON`);
                         if (res.status === 200) item.name = res.json.PropertyTable.Properties[0].Title;
-                    } catch(e) {}
+                    } catch { /* not needed here */ }
                 }
                 if (online) try {
                     const cidRes = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/${encodeURIComponent(item.smiles)}/cids/JSON`);
@@ -1448,7 +1448,7 @@ export class ElnMetaEditorModal extends Modal {
                         if (str.includes("GHS08")) emojis.push("⚕️"); if (str.includes("GHS09")) emojis.push("🌳");
                         item.ghs = [...new Set(emojis)];
                     }
-                } catch(e) {}
+                } catch { /* not needed here */ }
 
                 nameInp.value = item.name || ""; 
                 new Notice(`Calculated offline MW for ${item.name || 'Structure'}`);
@@ -1464,7 +1464,7 @@ export class ElnMetaEditorModal extends Modal {
             
             const makeNumInp = (key: string, label: string, onUpdate?: (val: number) => void) => {
                 const wrap = botRow.createDiv({ attr: { style: "display: flex; flex-direction: column;" }});
-                wrap.createEl("span", { text: label, attr: { style: "font-size: 10px; color: var(--text-muted); margin-bottom: 2px; white-space: nowrap;" }});
+                wrap.createSpan({ text: label, attr: { style: "font-size: 10px; color: var(--text-muted); margin-bottom: 2px; white-space: nowrap;" }});
                 const inp = wrap.createEl("input", { type: "number", value: item[key] !== undefined ? item[key] : "", attr: { style: "width: 100%; padding: 4px; box-sizing: border-box;" }});
                 inp.onchange = (e: any) => {
                     const val = parseFloat(e.target.value.replace(/,/g, '.'));

@@ -1,12 +1,14 @@
 // Additional file formats: RXN (V2000), SDF, ChemDraw CDXML, Ketcher KET.
 
 import { ELEMENTS, atomicNumber } from "./elements";
-import { Atom, Arrow, ArrowHead, ArrowKind, BondDisplay, BondStereo, ChemDoc, CdxmlObject, DoublePos, Shape, TextItem, addAtom, addBond, buildGraph, components, emptyDoc, mergeInto, newId, translateDoc, docBBox, hydrogenCount } from "./model";
-import { parseMolfile, writeMolfile, normaliseScale, hasCoordinates } from "./molfile";
+import { isMetalEl } from "./check";
+import { Atom, Arrow, ArrowHead, ArrowKind, BondDisplay, BondStereo, ChemDoc, CdxmlObject, DoublePos, Shape, TextItem, addAtom, addBond, buildGraph, components, emptyDoc, mergeInto, newId, translateDoc, docBBox, hydrogenCount, oxidOf } from "./model";
+import { drawingOf3DMolfile } from "./formats3d";
+import { parseMolfile, writeMolfile, normaliseScale, hasCoordinates, mdlType, setMdlLook } from "./molfile";
 import { layoutDoc, arrangeDoc } from "./layout";
 import { reactionRoles, Role, kekulize } from "./smiles";
 import { expandAbbreviations, isReversedLabel, lookupAbbreviation } from "./abbrev";
-import { richRuns, runsToCdxml, plainOf } from "./richtext";
+import { richRuns, plainOf } from "./richtext";
 import { journalStyle } from "./journals";
 
 // ------------------------------------------------------------------ RXN
@@ -72,7 +74,8 @@ export function parseSdf(text: string): SdfRecord[] {
     const end = rec.search(/^M\s+END/m);
     const molPart = rec.slice(0, end + 6);
     const rest = rec.slice(end + 6);
-    const doc = parseMolfile(molPart.replace(/^\n+/, (m) => m.length > 1 ? "\n" : m));
+    const mol3 = drawingOf3DMolfile(molPart);
+    const doc = mol3 ?? parseMolfile(molPart.replace(/^\n+/, (m) => m.length > 1 ? "\n" : m));
     if (!hasCoordinates(doc)) layoutDoc(doc);
     const fields: Record<string, string> = {};
     const re = />\s*(?:<([^>]+)>)?[^\n]*\n([\s\S]*?)(?=\n\s*\n|\n?$)/g;
@@ -332,8 +335,10 @@ export function parseCdxmlTree(root: XNode, sourceText?: string): ChemDoc {
         }
         if (r.plain.trim() && !r.plain.includes("\n")) {
           const lp = pt(label.attr.p);
-          const align = just === "Right" ? "right" : just === "Center" ? "center" : "left";
+          // ChemDraw gives the right end of a right-justified label; other programs give its left end, clearly left of the atom
+          const align = just === "Right" && lp.x < p.x - (0.5 * (r.size ?? 10)) / bl ? "left" : just === "Right" ? "right" : just === "Center" ? "center" : "left";
           a.cdLabel = { text: r.rich, dx: lp.x - p.x, dy: lp.y - p.y, align, ...(r.size ? { size: r.size } : {}), ...(r.allBold ? { bold: true } : {}), ...(r.allItalic ? { italic: true } : {}) };
+          if (a.el !== "*" && isMetalEl(a)) { const ox = oxidOf(r.rich); if (ox) a.oxid = ox; }
           const bbx = label.attr.BoundingBox ? P(label.attr.BoundingBox) : null;
           if (bbx && bbx.length >= 4 && bbx.every(Number.isFinite)) a.cdLabel.box = [bbx[0] / bl - p.x, bbx[1] / bl - p.y, bbx[2] / bl - p.x, bbx[3] / bl - p.y];
         }
@@ -951,13 +956,13 @@ function cdxmlBody(src: ChemDoc, o: { BL?: number; ox?: number; oy?: number; sta
         const hs = h && a.el !== "*" ? "H" + (h > 1 ? h : "") : "";
         const lab = right && a.el !== "*" ? hs + main : main + hs;
         const just = right ? "Right" : "Left";
-        const cl = a.cdLabel, own = cl && plainOf(richRuns(cl.text)) === lab ? cl : null;
+        const cl = a.cdLabel, own = cl && (plainOf(richRuns(cl.text)) === lab || (!!a.oxid && oxidOf(cl.text) === a.oxid && plainOf(richRuns(cl.text)).startsWith(lab))) ? cl : null;
         if (own) {
           // the label as it was drawn: its place, size and italic or coloured parts
           const j = own.align === "right" ? "Right" : own.align === "center" ? "Center" : "Left", face = (own.bold ? 1 : 0) | (own.italic ? 2 : 0);
           const xml = richRuns(own.text).map((r) => `<s font="3" size="${own.size ?? labelSize}" face="${(r.b ? 1 : 0) | (r.i ? 2 : 0) | (r.sub ? 32 : 0) | (r.sup ? 64 : 0) | face}"${r.c ? cidx(r.c) : cidx(a.color)}>${esc(r.t)}</s>`).join("");
           body += `>${group}<t p="${P(a.x + own.dx, a.y + own.dy)}" LabelJustification="${j}" LabelAlignment="${j}">${xml}</t></n>`;
-        } else body += `>${group}<t p="${P(a.x - (right ? -0.2 : 0.2), a.y + 0.25)}" LabelJustification="${just}" LabelAlignment="${just}"><s font="3" size="${labelSize}" face="96"${cidx(a.color)}>${esc(lab)}</s></t></n>`;
+        } else body += `>${group}<t p="${P(a.x - (right ? -0.2 : 0.2), a.y + 0.25)}" LabelJustification="${just}" LabelAlignment="${just}"><s font="3" size="${labelSize}" face="96"${cidx(a.color)}>${esc(lab)}</s>${a.oxid ? `<s font="3" size="${labelSize}" face="64"${cidx(a.color)}>${esc(a.oxid)}</s>` : ""}</t></n>`;
       } else body += "/>";
     }
     for (const b of doc.bonds) {
@@ -1088,7 +1093,8 @@ export function parseKet(text: string): ChemDoc {
       }
       for (const b of m.bonds ?? []) {
         const st: BondStereo = b.stereo === 1 ? 1 : b.stereo === 6 ? 6 : b.stereo === 4 ? 4 : 0;
-        addBond(doc, ids[b.atoms[0]], ids[b.atoms[1]], b.type >= 1 && b.type <= 4 ? b.type : 1, st);
+        const made = addBond(doc, ids[b.atoms[0]], ids[b.atoms[1]], b.type >= 1 && b.type <= 4 ? b.type : 1, st);
+        if (made) setMdlLook(made, b.type);
       }
     } else if (n.type === "arrow") {
       const pos = n.data?.pos ?? [];
@@ -1134,7 +1140,7 @@ export function writeKet(src: ChemDoc): string {
       return o;
     });
     const bonds = doc.bonds.filter((b) => idx.has(b.a)).map((b) => {
-      const o: KetBond = { type: b.order, atoms: [idx.get(b.a) ?? 0, idx.get(b.b) ?? 0] };
+      const o: KetBond = { type: mdlType(b), atoms: [idx.get(b.a) ?? 0, idx.get(b.b) ?? 0] };
       if (b.stereo) o.stereo = b.stereo;
       return o;
     });

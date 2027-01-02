@@ -1,5 +1,4 @@
 // ChemEditAPI.ts
-import { App } from 'obsidian';
 import { ChemDataEngine } from './ChemDataEngine';
 import { predictNmrText } from './NmrView';
 import { getCompoundLibrary, addCompoundToLibrary, createNewElnExperiment } from './SharedEln';

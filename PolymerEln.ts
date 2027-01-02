@@ -1,7 +1,6 @@
 // PolymerEln.ts
-import { App, MarkdownView, Notice, TFile, Menu, Modal, parseYaml, stringifyYaml } from 'obsidian';
+import { App, Menu, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import { calculateMwOffline, getCompoundLibrary, CompoundSuggestModal } from './SharedEln';
-import { takeStandardPhoto, saveMediaFile } from './SharedMedia';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class PolymerCalculator {
@@ -199,7 +198,7 @@ export class PolymerElnRenderer {
                                 yamlObj = PolymerCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
+                            } catch  { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                         } else { target.replaceChildren(...originalNodes); target.setCssStyles({ padding: "10px" }); }
                     };
 
@@ -232,7 +231,7 @@ export class PolymerElnRenderer {
                     mutate(yamlObj);
                     const newYaml = stringifyYaml(yamlObj);
                     view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                } catch (err) {}
+                } catch  { /* not needed here */ }
             };
 
             createBtn("⚙️ Status", "Change Experiment Status", (e?: MouseEvent) => {
@@ -250,11 +249,11 @@ export class PolymerElnRenderer {
                 let info = ctx.getSectionInfo(el);
                 if (!info && el.parentElement) info = ctx.getSectionInfo(el.parentElement);
                 if (info) {
-                    new PolymerMetaEditorModal(this.plugin.app, this.plugin, data, async (updatedYamlObj) => {
+                    new PolymerMetaEditorModal(this.plugin.app, this.plugin, data, (updatedYamlObj) => { void (async () => {
                         const newYaml = stringifyYaml(updatedYamlObj);
                         if (!sameBlock(view, ctx, info, true)) return;
                         view.editor.replaceRange(`\`\`\`polymer-eln\n${newYaml}\`\`\``, {line: info.lineStart, ch: 0}, {line: info.lineEnd, ch: view.editor.getLine(info.lineEnd).length});
-                    }).open();
+                    })(); }).open();
                 }
             });
 
@@ -426,12 +425,12 @@ export class PolymerElnRenderer {
                 elNode.setText("⏳");
                 
                 if (smiles) {
-                    window.requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(() => { void (async () => {
                         const renderEl = await this.plugin.api.renderStructure(smiles, 120, 80);
                         elNode.empty();
                         if (renderEl) { renderEl.setCssStyles({ maxWidth: '100%', maxHeight: '100%' }); elNode.appendChild(renderEl); } 
                         else elNode.setText("❌");
-                    });
+                    })(); });
                 } else { elNode.setText("Draw..."); elNode.setCssStyles({ color: "var(--text-muted)" }); }
 
                 elNode.addEventListener('dblclick', (e) => {
@@ -449,7 +448,7 @@ export class PolymerElnRenderer {
                             delete yamlObj[type][idx].mw; // wipe mw so it recalculates
                             const newYaml = stringifyYaml(yamlObj);
                             view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                        } catch (err) {}
+                        } catch  { /* not needed here */ }
                     });
                 });
             });
@@ -489,7 +488,7 @@ export class PolymerMetaEditorModal extends Modal {
         const metaGrid = contentEl.createDiv({ attr: { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;" }});
         
         const addInput = (parent: HTMLElement, label: string, key: string) => {
-            const wrap = parent.createDiv(); wrap.createEl("div", { text: label, cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
+            const wrap = parent.createDiv(); wrap.createDiv({ text: label, cls: "color-text-muted", attr: { style: "font-size:12px; margin-bottom:3px;"} });
             const inp = wrap.createEl("input", { type: "text", value: this.data[key] || "", attr: { style: "width:100%;" } });
             inp.onchange = (e: any) => this.data[key] = e.target.value;
         };
@@ -526,7 +525,7 @@ export class PolymerMetaEditorModal extends Modal {
             
             const makeNumInp = (key: string, label: string) => {
                 const wrap = botRow.createDiv({ attr: { style: "display: flex; flex-direction: column;" }});
-                wrap.createEl("span", { text: label, attr: { style: "font-size: 10px; color: var(--text-muted); margin-bottom: 2px; white-space: nowrap;" }});
+                wrap.createSpan({ text: label, attr: { style: "font-size: 10px; color: var(--text-muted); margin-bottom: 2px; white-space: nowrap;" }});
                 const inp = wrap.createEl("input", { type: "number", value: item[key] !== undefined ? item[key] : "", attr: { style: "width: 100%; padding: 4px; box-sizing: border-box;" }});
                 inp.onchange = (e: any) => { const val = parseFloat(e.target.value.replace(/,/g, '.')); if (isNaN(val)) delete item[key]; else item[key] = val; this.render(); };
             };

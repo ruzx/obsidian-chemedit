@@ -1,5 +1,5 @@
 // OrganicHelpers.ts
-import { App, MarkdownView, Notice, Menu, parseYaml, stringifyYaml } from 'obsidian';
+import { Notice, parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class OrgHelperCalculator {
@@ -504,7 +504,7 @@ export class OrganicHelpersRenderer {
                                 yamlObj = OrgHelperCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.replaceChildren(...originalNodes); }
+                            } catch  { target.replaceChildren(...originalNodes); }
                         } else { target.replaceChildren(...originalNodes); }
                     };
 
@@ -544,7 +544,7 @@ export class OrganicHelpersRenderer {
                 } else {
                     txt = JSON.stringify(data, null, 2);
                 }
-                navigator.clipboard.writeText(txt);
+                void navigator.clipboard.writeText(txt);
                 new Notice("Data copied to clipboard (Excel ready)!");
             });
 

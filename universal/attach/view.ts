@@ -27,7 +27,7 @@ export interface AttachActions {
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
-  const e = document.createElement(tag);
+  const e = createEl(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
@@ -68,11 +68,11 @@ export async function renderAttachment(host: HTMLElement, name: string, data: Ar
       show(0);
       body.append(tabs, plot);
       box.append(info);
-      tools.append(btn("Copy XY", "Copy the data points (x, y) for Excel", async () => {
+      tools.append(btn("Copy XY", "Copy the data points (x, y) for Excel", () => { void (async () => {
         const n = s.x.length, lines: string[] = [];
         for (let i = 0; i < n; i++) lines.push(`${s.x[i]}\t${s.y[i]}`);
         await navigator.clipboard.writeText(lines.join("\n")); actions.copied?.(`Copied ${n} points`);
-      }));
+      })(); }));
       if (actions.openSpectrum) tools.append(btn("Open in Spectra", "Open in the spectrum viewer (peak picking, integration)", actions.openSpectrum));
     } else if (kind === "table") {
       const ext = name.toLowerCase().split(".").pop();
@@ -122,9 +122,9 @@ function tableView(sheets: Sheet[], tools: HTMLElement, actions: AttachActions, 
     if (!rows.length) scroller.append(el("div", "ce-att-file", "This sheet is empty."));
   };
   if (sheets.length > 1) sheets.forEach((s, i) => { const b = el("button", "", s.name); b.onclick = () => { cur = i; draw(); }; tabs.append(b); });
-  tools.append(btn("Copy table", "Copy this sheet; it pastes into Excel as cells", async () => {
+  tools.append(btn("Copy table", "Copy this sheet; it pastes into Excel as cells", () => { void (async () => {
     await navigator.clipboard.writeText(toTsv(sheets[cur]?.rows ?? [])); actions.copied?.("Table copied");
-  }));
+  })(); }));
   wrap.append(tabs, scroller);
   draw();
   return wrap;

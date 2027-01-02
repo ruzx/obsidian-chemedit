@@ -1,5 +1,5 @@
 // AnalyticalEln.ts
-import { App, MarkdownView, Notice, parseYaml, stringifyYaml } from 'obsidian';
+import { parseYaml, stringifyYaml } from 'obsidian';
 import { setHtml, getMarkdownViewForPath, sameBlock } from './utils';
 
 export class AnalyticalCalculator {
@@ -397,7 +397,7 @@ export class AnalyticalElnRenderer {
                                 yamlObj = AnalyticalCalculator.calculate(yamlObj);
                                 const newYaml = stringifyYaml(yamlObj);
                                 view.editor.replaceRange(newYaml, {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                            } catch (err) { target.replaceChildren(...originalNodes); }
+                            } catch  { target.replaceChildren(...originalNodes); }
                         } else { target.replaceChildren(...originalNodes); }
                     };
 
@@ -426,7 +426,7 @@ export class AnalyticalElnRenderer {
                             yamlObj.standards[idx].exclude = !currentState;
                             yamlObj = AnalyticalCalculator.calculate(yamlObj);
                             view.editor.replaceRange(stringifyYaml(yamlObj), {line: info.lineStart + 1, ch: 0}, {line: info.lineEnd, ch: 0});
-                        } catch (err) {}
+                        } catch  { /* not needed here */ }
                     }
                 });
             });

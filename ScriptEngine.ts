@@ -1,5 +1,5 @@
 // ScriptEngine.ts
-import { App, TFile, Notice } from 'obsidian';
+import { Notice } from 'obsidian';
 import * as obsidian from 'obsidian';
 import type ChemEditPlugin from './main';
 

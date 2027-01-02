@@ -41,28 +41,28 @@ export class ChemDataEngine {
     static getOCL(): any { return ChemDataEngine.OCL; }
 
     static getPropertiesFromSmiles(smiles: string) {
-        if (!ChemDataEngine.OCL) return null;
+        if (!ChemDataEngine.OCL) { void ChemDataEngine.init(); return null; }
         try {
             let cleanSmiles = smiles.split(' |')[0].trim();
             const s = cleanSmiles.includes('>>') ? cleanSmiles.split('>>')[1] : cleanSmiles;
             
             // OCL Bug #4 Patch: Strip directional stereo bonds before calculating properties 
             // so OpenChemLib doesn't add implicit hydrogens to conjugated rings.
-            const sForMw = s.replace(/[\/\\]/g, '');
+            const sForMw = s.replace(/[/\\]/g, '');
             
             const mol = ChemDataEngine.OCL.Molecule.fromSmiles(sForMw);
             return ChemDataEngine.extractProps(mol);
-        } catch (e) {
+        } catch  {
             return null; // Fails gracefully if it hits complex transition metals like Pd/Fe
         }
     }
 
     static getPropertiesFromMolblock(molblock: string) {
-        if (!ChemDataEngine.OCL) return null;
+        if (!ChemDataEngine.OCL) { void ChemDataEngine.init(); return null; }
         try {
             const mol = ChemDataEngine.OCL.Molecule.fromMolfile(molblock);
             return ChemDataEngine.extractProps(mol);
-        } catch (e) {
+        } catch  {
             return null;
         }
     }
@@ -102,10 +102,10 @@ export class ChemDataEngine {
 
             let queryMol;
             try { 
-                const qForMatch = querySmilesOrSmarts.replace(/[\/\\]/g, '');
+                const qForMatch = querySmilesOrSmarts.replace(/[/\\]/g, '');
                 queryMol = ChemDataEngine.OCL.Molecule.fromSmiles(qForMatch); 
             } 
-            catch(e) { 
+            catch { 
                 queryMol = ChemDataEngine.OCL.Molecule.fromSmarts(querySmilesOrSmarts); 
             }
             
@@ -117,14 +117,14 @@ export class ChemDataEngine {
                 if (!smi) continue;
                 try {
                     const cleanSmi = smi.split(' |')[0].trim();
-                    const sForMatch = cleanSmi.replace(/[\/\\]/g, '');
+                    const sForMatch = cleanSmi.replace(/[/\\]/g, '');
                     const targetMol = ChemDataEngine.OCL.Molecule.fromSmiles(sForMatch);
                     searcher.setMolecule(targetMol);
                     if (searcher.isFragmentInMolecule()) return true;
-                } catch(err) {}
+                } catch { /* not needed here */ }
             }
             return false;
-        } catch (e) { 
+        } catch  { 
             return false; 
         }
     }
@@ -134,7 +134,7 @@ export class ChemDataEngine {
         try {
             const mol = ChemDataEngine.OCL.Molecule.fromMolfile(molBlock);
             return mol.toIsomericSmiles();
-        } catch (e) { 
+        } catch  { 
             return ""; 
         }
     }

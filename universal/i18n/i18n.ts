@@ -15,9 +15,9 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const languageChoices = (): Record<string, string> => ({ auto: "Automatic (as in Obsidian)", en: "English", ...Object.fromEntries(Object.entries(LANGUAGES).map(([k, v]) => [k, v.name])) });
 export const currentLanguage = () => code;
 
-/** Language code of Obsidian ("zh-TW" …): getLanguage() since 1.8, before that the stored value. */
+/** Language code of Obsidian ("zh-TW" …): getLanguage() since 1.8, before that the language of its dates. */
 export function obsidianLanguage(): string {
-  try { return (obsidian as { getLanguage?: () => string }).getLanguage?.() || window.localStorage.getItem("language") || "en"; } catch { return "en"; }
+  try { const o = obsidian as unknown as { getLanguage?: () => string; moment?: { locale(): string } }; return o.getLanguage?.() || o.moment?.locale() || "en"; } catch { return "en"; }
 }
 
 /** choice = the setting ("auto", "en", "zh" …); obsidian = obsidianLanguage(). Unknown languages give English. */

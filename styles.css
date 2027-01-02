@@ -1116,7 +1116,7 @@ fieldset[disabled] .rgroup-module_rgroup__Pm-uA form button {background-image:no
 .sgroup-module_sgroup__Kh2Xj fieldset[class=sdata] fieldset label > span {margin-inline-end:3px;}
 .template-lib-module_button-common-styles__9adxB {align-items:center;border-radius:4px;display:inline-flex;font-size:12px;height:24px;justify-content:center;line-height:14px;min-width:70px;outline:none;}
 .template-lib-module_warning__UqgEG {color:#ff4a4a;}
-.template-lib-module_warning__UqgEG:before {content:"\26a0  ";}
+.template-lib-module_warning__UqgEG:before {content:"⚠ ";}
 .template-lib-module_dialogHeader__-AmwE {align-items:center;display:flex;gap:4px;padding-inline-start:2px;}
 .template-lib-module_dialogHeader__-AmwE > span {line-height:16px;}
 .template-lib-module_dialogHeader__-AmwE > svg {height:18px;width:18px;}
@@ -2558,7 +2558,7 @@ g.ce-sp-reag{color:var(--text-normal)}
 .ce-eln-add .ce-eln-addinp{flex:1;min-width:140px;height:28px}
 .ce-eln-table .ce-eln-addrow td{border-bottom:none;padding-top:6px}
 .ce-eln-cellinput.is-wide{width:min(260px,100%)}
-.ce-eln-table th .ce-eln-unit{all:unset;cursor:pointer;color:var(--text-muted);font-weight:600;border-radius:4px}
+.ce-eln-table th .ce-eln-unit{appearance:none;background:none;border:0;box-shadow:none;padding:0;margin:0;height:auto;min-height:0;font:inherit;text-align:inherit;white-space:normal;cursor:pointer;color:var(--text-muted);font-weight:600;border-radius:4px}
 .ce-eln-table th .ce-eln-unit:hover{color:var(--text-normal)}
 .ce-eln-table th .ce-eln-unit:focus-visible{outline:2px solid var(--background-modifier-border-focus)}
 .ce-eln-suggest{position:fixed;z-index:var(--layer-popover,30);width:max-content;min-width:220px;max-width:min(420px,calc(100vw - 8px));max-height:320px;overflow-y:auto;padding:4px;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--background-primary);box-shadow:var(--shadow-s);font-size:var(--font-ui-small)}
@@ -2611,7 +2611,7 @@ g.ce-sp-reag{color:var(--text-normal)}
 .ce-files-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin-top:8px}
 .ce-files-card{display:flex;flex-direction:column;border:1px solid var(--background-modifier-border);border-radius:6px;overflow:hidden}
 .ce-files-card.is-new{border-color:var(--interactive-accent)}
-.ce-files-card .ce-files-open{all:unset;cursor:pointer;display:flex;flex-direction:column;flex:1}
+.ce-files-card .ce-files-open{appearance:none;background:none;border:0;box-shadow:none;padding:0;margin:0;height:auto;min-height:0;font:inherit;text-align:inherit;white-space:normal;cursor:pointer;display:flex;flex-direction:column;flex:1}
 .ce-files-card .ce-files-open:focus-visible{outline:2px solid var(--background-modifier-border-focus);outline-offset:-2px}
 .ce-files-card img{width:100%;height:84px;object-fit:cover;display:block;background:var(--background-secondary)}
 .ce-files-icon{height:84px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);background:var(--background-secondary)}
@@ -2627,3 +2627,103 @@ g.ce-sp-reag{color:var(--text-normal)}
 .ce-stock-detail{cursor:default}
 .ce-stock-fields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;margin-bottom:10px;user-select:text}
 .ce-stock-icon{color:var(--text-muted);display:inline-flex;padding:0 8px}
+
+/* what was sent online; how the numbers were calculated */
+.ce-sent-modal{width:min(860px,94vw);max-height:88vh;overflow:auto}
+.ce-sent-wrap{overflow-x:auto;max-width:100%}
+.ce-eln-seal{color:var(--text-success)}
+.ce-eln-seal.is-bad{color:var(--text-error);font-weight:600}
+.ce-sent{width:100%;border-collapse:collapse;font-size:var(--font-ui-small)}
+.ce-sent th,.ce-sent td{text-align:start;vertical-align:top;padding:6px 10px;border-bottom:1px solid var(--background-modifier-border)}
+.ce-sent tbody th{font-weight:var(--font-semibold);width:9.5em}
+.ce-sent code{overflow-wrap:anywhere;font-size:var(--font-ui-smaller)}
+.ce-sent td.ce-sent-result{white-space:nowrap;text-align:end;width:7.5em;font-variant-numeric:tabular-nums}
+
+/* ---- first steps ---- */
+.modal.chemedit-start{width:min(520px,94vw)}
+.chemedit-start .chemedit-start-row{display:flex;align-items:center;justify-content:flex-start;gap:14px;width:100%;height:auto;padding:12px 14px;margin:0 0 8px;text-align:start;white-space:normal}
+.chemedit-start-icon{display:flex;flex:none;color:var(--interactive-accent);--icon-size:24px}
+.chemedit-start-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.chemedit-start-title{font-weight:var(--font-semibold);font-size:var(--font-ui-medium)}
+.chemedit-start-note{color:var(--text-muted);font-size:var(--font-ui-small);line-height:1.35}
+
+/* ---- one drawing in a note: on the left with a frame as wide as the drawing, or in the middle ---- */
+.chemedit-drawing-left{align-items:flex-start;text-align:start}
+.chemedit-drawing-center{align-items:center;text-align:center}
+.chemedit-filedrawing.chemedit-drawing-left{width:fit-content;max-width:100%}
+.chemedit-filedrawing.chemedit-drawing-center>.chemedit-smiles-preview,.chemedit-filedrawing.chemedit-drawing-center>.chemedit-svg-preview{margin-inline:auto}
+.markdown-source-view.mod-cm6 .chemedit-frame-left{display:flex;width:fit-content;max-width:100%}
+.markdown-source-view.mod-cm6 .chemedit-frame-left>:first-child{flex:0 0 auto;max-width:100%}
+.markdown-source-view.mod-cm6 .chemedit-frame-left::after{content:"";flex:0 1 auto;width:36px}
+
+/* ---- Ketcher keeps its own look: Obsidian's colours for buttons and fields do not reach into it ---- */
+.chemedit-ketcher{color-scheme:light;color:#333;--text-normal:#333;--text-color:#333;--interactive-normal:transparent;--interactive-hover:#f3f5f7;--input-shadow:none;--input-shadow-hover:none;--background-modifier-form-field:#fff;--background-modifier-border:#cad3dd;--background-modifier-border-focus:#167782;--dropdown-background:#fff;--dropdown-background-hover:#f3f5f7;--input-placeholder-color:#8b9299;--checkbox-border-color:#8b9299;--checkbox-color:#167782;--hr-color:#cad3dd}
+.chemedit-ketcher button{--text-color:inherit}
+.chemedit-ketcher.is-dark{filter:invert(.89) hue-rotate(180deg)}
+.chemedit-ketcher.is-dark img{filter:invert(1) hue-rotate(180deg)}
+/* Ketcher's hidden clipboard field: Obsidian drew its focus ring in the corner */
+.chemedit-ketcher textarea[class*="cliparea"]{opacity:0;box-shadow:none;border:0}
+
+/* ===== shared with ChemEdit Universal (plugin.css): 3D view, mass cuts, properties ===== */
+/* ---- 3D preview ---- */
+.ce-3d{display:flex;flex-direction:column;gap:4px;width:100%}
+.chemedit-block.ce-3d{width:100%;align-items:stretch}
+.ce-3d-bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ce-3d-bar .ce-3d-style{height:26px;font-size:var(--font-ui-smaller);padding:0 22px 0 8px}
+.ce-3d-bar .clickable-icon{--icon-size:16px;padding:3px;border-radius:4px}
+.ce-3d-bar .clickable-icon.is-active{background:var(--background-modifier-hover);color:var(--interactive-accent)}
+.ce-3d-canvas{position:relative;display:flex;align-items:center;justify-content:center;min-height:120px;border-radius:8px;
+  background-color:var(--background-primary);box-shadow:inset 0 0 0 1px var(--background-modifier-border);
+  cursor:grab;touch-action:pan-y;overflow:hidden;contain:strict;outline:none}
+.ce-3d-canvas.is-alone,.ce-3d-canvas:focus{touch-action:none}
+.ce-3d-canvas:focus{box-shadow:inset 0 0 0 1px var(--interactive-accent)}
+.ce-3d-canvas canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+.ce-3d-canvas:active{cursor:grabbing}
+.ce-3d-canvas svg{display:block;max-width:100%;height:auto;user-select:none}
+.ce-3d-note{color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.ce-3d-note:empty{display:none}
+.ce-3d-asnote{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;font-size:var(--font-ui-smaller)}
+.ce-3d-pager{display:inline-flex;align-items:center;gap:4px}
+.ce-3d-pager.ce-hidden{display:none}
+.ce-3d-stop{margin-left:8px;height:22px;padding:0 10px;font-size:var(--font-ui-smaller)}
+.ce-3d-page{font-size:var(--font-ui-smaller);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.chemedit-embed.is-3d{display:block;max-width:100%}
+.ce-3d-file{display:flex;flex-direction:column}
+.ce-3d-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;flex-wrap:wrap}
+.ce-3d-modal{width:min(640px,94vw)}
+
+/* ---- mass cuts ---- */
+.ce-cut-modal{width:min(700px,95vw)}
+.ce-cut-pic{display:flex;justify-content:center;padding:6px;border-radius:8px;background:var(--background-secondary);cursor:crosshair;touch-action:none}
+.ce-cut-pic svg{max-width:100%;height:auto;user-select:none}
+.ce-cut-hint{margin:6px 0}
+.ce-cut-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.ce-cut-bar .ce-cut-ppm{width:5em}
+.ce-cut-measured{width:100%;font-family:var(--font-monospace);font-size:var(--font-ui-smaller);resize:vertical}
+.ce-cut-plot{margin:8px 0}
+.ce-cut-plot svg{max-width:100%;height:auto}
+.ce-cut-table{max-height:240px;overflow:auto}
+
+/* ---- medicinal-chemistry properties and the analogue table ---- */
+.ce-med{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.ce-med-pic{flex:0 0 auto;max-width:260px}
+.ce-med-pic svg{max-width:100%;height:auto}
+.ce-med-side{flex:1 1 280px;min-width:260px}
+.ce-med-table th{white-space:nowrap;width:12em}
+.ce-med-rules{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ce-med-badge{font-size:var(--font-ui-smaller);padding:2px 8px;border-radius:999px;border:1px solid var(--background-modifier-border)}
+.ce-med-badge.is-ok{color:var(--text-success);border-color:var(--text-success)}
+.ce-med-badge.is-no{color:var(--text-muted)}
+.ce-med-modal{width:min(660px,95vw)}
+.ce-med-best{font-weight:var(--font-semibold);color:var(--text-success)}
+.ce-sar{overflow-x:auto}
+.ce-sar-table{min-width:100%}
+.ce-sar-table .ce-sar-pic{width:150px}
+.ce-sar-table .ce-sar-pic svg{max-width:150px;height:auto}
+.ce-lab-muted.is-error{color:var(--text-error)}
+
+/* an embed with an asked-for size */
+.chemedit-block .chemedit-figure svg.ce-sized{width:var(--ce-w);height:var(--ce-h);max-width:100%;max-height:none}
+.ce-xtb-state{color:var(--text-muted);font-size:var(--font-ui-smaller);margin-inline-end:8px}
+.chemedit-error{color:var(--text-error);border:1px dashed var(--text-error);border-radius:6px;padding:8px 12px}
+.chemedit-ketcher-wait{display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-muted)}

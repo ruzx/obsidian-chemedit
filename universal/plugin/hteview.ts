@@ -295,7 +295,7 @@ export class HteView {
           this.chk(tr.createEl("td"), L, "solid", "solid");
         }
         const act = tr.createEl("td", { cls: "ce-hte-lacts" });
-        if (!f.param) { const pb2 = act.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Make it a system of several parts (e.g. Ni salt + ligand)" } }); setIcon(pb2, "layers"); pb2.onclick = () => { L.components = (L.components as HComp[] | undefined) ?? (L.mw || L.smiles ? [{ role: "part 1", name: L.name, mw: L.mw, smiles: L.smiles, eq: L.eq ?? f.eq }] : []); (L.components as HComp[]).push({ role: `part ${(L.components as HComp[]).length + 1}`, name: "", eq: f.eq ?? 0.1 }); this.save(); }; }
+        if (!f.param) { const pb2 = act.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Make it a system of several parts (e.g. Ni salt + ligand)" } }); setIcon(pb2, "layers"); pb2.onclick = () => { L.components = (L.components) ?? (L.mw || L.smiles ? [{ role: "part 1", name: L.name, mw: L.mw, smiles: L.smiles, eq: L.eq ?? f.eq }] : []); (L.components as HComp[]).push({ role: `part ${(L.components as HComp[]).length + 1}`, name: "", eq: f.eq ?? 0.1 }); this.save(); }; }
         const x = act.createEl("button", { cls: "clickable-icon" }); setIcon(x, "x"); x.onclick = () => { f.levels.splice(li, 1); this.save(); };
         if (Array.isArray(L.components)) {
           (L.components as HComp[]).forEach((c, ci) => {

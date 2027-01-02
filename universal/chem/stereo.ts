@@ -85,6 +85,8 @@ export function ecRanks(d: ChemDoc, g: Graph, iterations = d.atoms.length): Map<
   return rank;
 }
 
+const LONE = new Set(["S", "Se", "P", "As"]);
+
 /**
  * Centres whose configuration can be written. A centre with two equal neighbours still counts when these
  * lead to another drawn centre: cis/trans on a ring (1,4-cyclohexanediol, tropine) or a meso-type chain.
@@ -93,8 +95,10 @@ export function stereoCentres(d: ChemDoc, g: Graph, ri: RingInfo, ranks: Map<num
   const drawn = new Set<number>(), out = new Set<number>(), maybe: number[] = [];
   for (const b of d.bonds) if (b.stereo === 1 || b.stereo === 6) drawn.add(b.a);
   for (const id of drawn) {
-    const nbs = g.adj.get(id)!, h = hOf(g.atomById.get(id)!);
-    if (h > 1 || nbs.length + h !== 4) { drawn.delete(id); continue; }
+    const a = g.atomById.get(id)!, nbs = g.adj.get(id)!, h = hOf(a);
+    // sulfoxides, sulfonium salts and phosphines: three neighbours and a lone pair that stays where it is
+    const lone = nbs.length === 3 && h === 0 && LONE.has(a.el);
+    if (h > 1 || (nbs.length + h !== 4 && !lone)) { drawn.delete(id); continue; }
     const kinds = new Map<number, number[]>();
     for (const { nb } of nbs) { const r = ranks.get(nb)!; kinds.set(r, [...(kinds.get(r) ?? []), nb]); }
     if (kinds.size === nbs.length) out.add(id);
@@ -160,7 +164,7 @@ export function canonRanks(doc: ChemDoc, g: Graph, aromAtoms: Set<number>, Z: (e
     for (let it = 0; it < ids.length + 1; it++) {
       const key = new Map<number, number[]>();
       for (const id of ids) {
-        const nb = g.adj.get(id)!.map(({ nb, bond }) => rank.get(nb)! * 8 + bond.order).sort((x, y) => x - y);
+        const nb = g.adj.get(id)!.map(({ nb, bond }) => rank.get(nb)! * 8 + (bond.disp === "dative" ? (bond.a === id ? 5 : 6) : bond.order)).sort((x, y) => x - y);
         key.set(id, [rank.get(id)!, ...nb]);
       }
       const d = dense(key);

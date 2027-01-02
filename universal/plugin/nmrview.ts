@@ -4,6 +4,7 @@
 import { MarkdownPostProcessorContext, MarkdownRenderChild, Menu, Notice, setIcon } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { parseAny } from "../chem/index";
+import { splitRoles } from "../chem/smiles";
 import { expandAbbreviations } from "../chem/abbrev";
 import type { ChemDoc } from "../chem/model";
 import { renderSVG } from "../render/svg";
@@ -21,7 +22,7 @@ const MHZ = [300, 400, 500, 600];
 /** Structure source → doc (SMILES, reaction SMILES → product side, molfile). */
 function docOf(src: string): ChemDoc {
   let s = src.trim();
-  if (!/V2000|V3000/.test(s) && s.includes(">")) s = s.split(">").pop()!.trim();
+  if (!/V2000|V3000/.test(s) && s.includes(">")) s = splitRoles(s).pop()!.trim();
   const d = parseAny(s);
   return d.atoms.some((a) => a.label || a.expand) ? expandAbbreviations(d) : d;
 }

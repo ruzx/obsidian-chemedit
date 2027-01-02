@@ -2,7 +2,7 @@
 import { App, Menu, Modal, Notice, Setting } from 'obsidian';
 import React from 'react';
 import ReactDOM from 'react-dom';
-import KetcherReact from './KetcherReact';
+import KetcherReact from './KetcherLazy';
 import type ChemEditPlugin from './main';
 import { LINE_UP, checkKet, lineUpInKetcher, loadDraft, saveDraft, showInKetcher, type KetProblem } from './KetcherTools';
 import { createFile, extractDataFromSvg, embedDataInSvg, createRoot, getKetcherStyleSettings, applyCDXMLStyle } from './utils';
@@ -126,7 +126,7 @@ export class KetcherModal extends Modal {
                                     resultData = typeof k.getCDXml === 'function' ? await k.getCDXml() : await k.getCdxml();
                                     // Inject our custom Publication style measurements directly into the raw XML string
                                     resultData = applyCDXMLStyle(resultData, this.plugin.settings.drawingStyle);
-                                } catch (e) {
+                                } catch  {
                                     new Notice("CDXML export failed (likely complex reaction). Saving as .mol instead.");
                                     resultData = await k.getMolfile();
                                     finalFormat = "mol";
@@ -138,7 +138,7 @@ export class KetcherModal extends Modal {
                             case 'rxn': 
                                 try {
                                     resultData = typeof k.getRxn === 'function' ? await k.getRxn() : await k.getRxnfile();
-                                } catch (e) {
+                                } catch  {
                                     new Notice("RXN export failed. Saving as .mol instead.");
                                     resultData = await k.getMolfile();
                                     finalFormat = "mol";
@@ -172,7 +172,7 @@ export class KetcherModal extends Modal {
                                 break;
                         }
                     }
-                } catch (err: any) {
+                } catch  {
                     resultData = await this.ketcherInstance.getKet(); 
                     finalFormat = "ket"; 
                     new Notice(`Standard export failed. Saved as fallback Ketcher Native (.ket) format.`);
@@ -195,7 +195,7 @@ export class KetcherModal extends Modal {
                 }
                 this.saved = true;
                 this.close();
-            } catch (e: any) { 
+            } catch  { 
                 new Notice("Error saving from Ketcher."); 
             }
         };
@@ -213,7 +213,7 @@ export class KetcherModal extends Modal {
                 
                 safeName += '.' + ext;
                 this.isSavingAsFile = safeName; 
-                doSave(selectedFormat);
+                void doSave(selectedFormat);
             }).open();
         };
         cancelBtn.onclick = () => { this.closedByButton = true; this.close(); };
@@ -257,7 +257,7 @@ export class KetcherModal extends Modal {
         this.onDrawingChange = () => {
             if (touched) this.changed = true;
             window.clearTimeout(this.watchTimer);
-            this.watchTimer = window.setTimeout(async () => {
+            this.watchTimer = window.setTimeout(() => { void (async () => {
                 if (!ready() || !canvas.isConnected) return;
                 try {
                     const ket: string = await this.ketcherInstance.getKet();
@@ -265,7 +265,7 @@ export class KetcherModal extends Modal {
                     showCheck(ket);
                     if (this.changed) saveDraft(this.app, { ket, at: Date.now(), open: true });
                 } catch { /* half-drawn: the next change tries again */ }
-            }, 1200);
+            })(); }, 1200);
         };
     }
     
@@ -287,7 +287,7 @@ export class KetcherModal extends Modal {
                     editor.shortcuts.disable(); 
                 } 
             } 
-        } catch (e) { }
+        } catch  { /* not needed here */ }
         
         const container = this.contentEl.querySelector("div");
         if (container) { 

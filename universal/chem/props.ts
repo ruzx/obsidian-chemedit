@@ -15,7 +15,8 @@ export interface MolProps {
   charge: number;
 }
 
-function hill(counts: Map<string, number>, charge: number) {
+/** Formula in Hill order, as text and as HTML with subscripts. */
+export function hill(counts: Map<string, number>, charge: number) {
   const keys = [...counts.keys()];
   const hasC = counts.has("C");
   keys.sort((a, b) => {

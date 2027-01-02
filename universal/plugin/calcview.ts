@@ -1,7 +1,7 @@
 // Renders ```chem-calc blocks (and the legacy organic-helper / analytical-eln / bio-eln / polymer-eln / matrix-eln blocks).
 // Inputs are edited inline (works on touch); results update live; inputs are saved back to the block on change.
 
-import { App, FuzzySuggestModal, MarkdownPostProcessorContext, Menu, Notice, TFile, parseYaml, setIcon, stringifyYaml, Editor } from "obsidian";
+import { App, FuzzySuggestModal, MarkdownPostProcessorContext, Menu, Notice, parseYaml, setIcon, stringifyYaml, Editor } from "obsidian";
 import type ChemEditPlugin from "./main";
 import { CALCS, CALC_BY_ID, CalcDef, CalcData, Row, Field, Plot, n } from "../chem/calcs";
 import { changeBlock, changedNotice } from "./blockopts";

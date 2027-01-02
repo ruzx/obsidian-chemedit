@@ -6,10 +6,13 @@ import { parseMolfile, writeMolfile, isMolfile, hasCoordinates } from "./molfile
 import { layoutDoc } from "./layout";
 import { expandAbbreviations } from "./abbrev";
 import { computeProperties, substructureMatch } from "./props";
+import { findSmarts } from "./smarts";
+export { findSmarts, parseSmarts } from "./smarts";
+export { shape3D, conformersOf } from "./conformers";
 import { isRxn, parseRxn, writeRxn, isSdf, sdfToDoc, docToSdf, isCdxml, parseCdxml, writeCdxml, isKet, parseKet, writeKet } from "./formats";
 export * from "./formats";
 export * from "./formats3d";
-import { isXyz, parseXyz, writeXyz, isPdb, parsePdb, isMol2, parseMol2, writeMol2, isCml, parseCml, writeCml } from "./formats3d";
+import { drawingOf3DMolfile, isXyz, parseXyz, writeXyz, isPdb, parsePdb, isMol2, parseMol2, writeMol2, isCml, parseCml, writeCml } from "./formats3d";
 export { contractAbbreviations, DEFAULT_CONTRACT } from "./abbrev";
 
 export * from "./model";
@@ -68,7 +71,7 @@ export function parseAny(text: string, format: Format = "auto"): ChemDoc {
   if (f === "rxn") return parseRxn(t);
   if (f === "sdf") return sdfToDoc(t);
   if (f === "mol") {
-    const d = parseMolfile(t);
+    const d = drawingOf3DMolfile(t) ?? parseMolfile(t);
     if (!hasCoordinates(d)) layoutDoc(d);
     return d;
   }
@@ -119,7 +122,9 @@ export function isSubstructure(targetText: string, queryText: string): boolean {
   try {
     const t = parseAny(targetText), q = parseAny(queryText);
     return substructureMatch(t, q);
-  } catch { return false; }
+  } catch {
+    try { return findSmarts(parseAny(targetText), queryText, 1).length > 0; } catch { return false; }
+  }
 }
 
 export { isLikelySmiles as looksLikeSmiles, hasCoordinates };

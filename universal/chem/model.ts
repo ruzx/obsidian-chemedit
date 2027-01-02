@@ -23,6 +23,8 @@ export interface Atom {
   /** SMILES chirality from input (@ / @@), with neighbour order; used to place wedges */
   chiral?: { tag: "@" | "@@"; order: number[] };
   map?: number;
+  /** oxidation state of a metal, shown as a superscript: "0", "II", "III" … It is a note: charge and formula do not change. */
+  oxid?: string;
   /** label colour (CSS) from ChemDraw; undefined = default ink */
   color?: string;
   /** show the element label even for carbon (ChemDraw node with a visible text label, e.g. CH3) */
@@ -63,6 +65,9 @@ export interface Bond {
   cdSpacing?: number;
   cdLine?: number;
 }
+
+/** The oxidation state written in a label: Co<sup>III</sup> */
+export const oxidOf = (text: string) => /<sup>\s*([IVX]+|0)\s*(?:\d*[+\-−])?\s*<\/sup>/.exec(text)?.[1];
 
 /** Visual-only bond styles from ChemDraw (Display / Display2 / Order="dative"/"hydrogen"). */
 export type BondDisplay = "bold" | "dash" | "hash" | "dot" | "hollow" | "dative" | "hbond";
@@ -235,9 +240,24 @@ export function buildGraph(d: ChemDoc): Graph {
   return { atomById, index, adj };
 }
 
+/**
+ * What a bond uses of the valence of one of its atoms. A donor bond (disp "dative", drawn from `a` to `b`) takes
+ * nothing from the donor; the receiver pays, except boron and aluminium, which have a free place for it, and an
+ * oxygen or sulfur that gets its second pair this way (R3N→O). A hydrogen bond uses nothing.
+ */
+export function valenceShare(g: Graph, bond: Bond, id: number): number {
+  if (!bond.disp || bond.order !== 1) return bond.order;
+  if (bond.disp === "hbond") return 0;
+  if (bond.disp !== "dative") return 1;
+  if (bond.a === id) return 0;
+  const to = g.atomById.get(id);
+  if (to?.el === "B" || to?.el === "Al") return 0;
+  return (to?.el === "O" || to?.el === "S") && !to.charge ? 2 : 1;
+}
+
 export function bondOrderSum(g: Graph, id: number): number {
   let s = 0;
-  for (const { bond } of g.adj.get(id) ?? []) s += bond.order === 4 ? 1.5 : bond.order;
+  for (const { bond } of g.adj.get(id) ?? []) s += bond.order === 4 ? 1.5 : valenceShare(g, bond, id);
   return Math.round(s);
 }
 
@@ -329,12 +349,17 @@ export function isEmpty(d: ChemDoc) {
 
 // ---------- native (lossless) serialisation ----------
 
-interface NativeAtom { e: string; x: number; y: number; c?: number; i?: number; h?: number; r?: number; l?: string; x2?: string; m?: number }
-/** [atomIndexA, atomIndexB, order, stereo?, doublePos?] */
-type NativeBond = number[];
+interface NativeAtom { e: string; x: number; y: number; c?: number; i?: number; h?: number; r?: number; l?: string; x2?: string; m?: number; ox?: string; k?: string; g?: string }
+/** [atomIndexA, atomIndexB, order, stereo?, doublePos?, look?, colour?, band?] (look: place in LOOKS, from 1) */
+type NativeBond = Array<number | string>;
+const LOOKS: BondDisplay[] = ["bold", "dash", "hash", "dot", "hollow", "dative", "hbond"];
 interface NativeDoc {
   v?: number; a?: NativeAtom[]; b?: NativeBond[];
   ar?: Array<[number, number, number, number, ArrowKind?]>; p?: Array<[number, number]>; t?: Array<[number, number, string]>;
+  /** filled rings: places of the bonds, colour */
+  f?: Array<[number[], string]>;
+  /** look of the texts: [place, colour, 1 = bold, 1 = starts at x] */
+  tl?: Array<[number, string, number, number]>;
 }
 
 export function toNative(d: ChemDoc): string {
@@ -352,18 +377,26 @@ export function toNative(d: ChemDoc): string {
       if (a.label) o.l = a.label;
       if (a.expand) o.x2 = a.expand;
       if (a.map) o.m = a.map;
+      if (a.oxid) o.ox = a.oxid;
+      if (a.color) o.k = a.color;
+      if (a.highlight) o.g = a.highlight;
       return o;
     }),
     b: d.bonds.map((b) => {
       const o: NativeBond = [idx.get(b.a) ?? 0, idx.get(b.b) ?? 0, b.order];
-      if (b.stereo || b.dbl) o.push(b.stereo);
-      if (b.dbl) o.push(b.dbl);
+      if (b.color || b.highlight) o.push(b.stereo, b.dbl ?? 0, b.disp ? LOOKS.indexOf(b.disp) + 1 : 0, b.color ?? "", b.highlight ?? "");
+      else if (b.disp) o.push(b.stereo, b.dbl ?? 0, LOOKS.indexOf(b.disp) + 1);
+      else if (b.dbl) o.push(b.stereo, b.dbl);
+      else if (b.stereo) o.push(b.stereo);
       return o;
     }),
   };
   if (d.arrows.length) out.ar = d.arrows.map((a): [number, number, number, number, ArrowKind] => [r(a.x1), r(a.y1), r(a.x2), r(a.y2), a.kind]);
   if (d.pluses.length) out.p = d.pluses.map((p): [number, number] => [r(p.x), r(p.y)]);
   if (d.texts.length) out.t = d.texts.map((t): [number, number, string] => [r(t.x), r(t.y), t.text]);
+  const looks = d.texts.flatMap((t, i): Array<[number, string, number, number]> => (t.color ? [[i, t.color, t.bold ? 1 : 0, t.align === "left" ? 1 : 0]] : []));
+  if (looks.length) out.tl = looks;
+  if (d.areas?.length) { const at = new Map(d.bonds.map((b, i) => [b.id, i])); out.f = d.areas.filter((r) => r.bonds.every((b) => at.has(b))).map((r): [number[], string] => [r.bonds.map((b) => at.get(b)!), r.color]); }
   return JSON.stringify(out);
 }
 
@@ -379,15 +412,25 @@ export function fromNative(s: string): ChemDoc {
     if (a.l) at.label = a.l;
     if (a.x2) at.expand = a.x2;
     if (a.m) at.map = a.m;
+    if (a.ox) at.oxid = a.ox;
+    if (a.k) at.color = a.k;
+    if (a.g) at.highlight = a.g;
     ids.push(at.id);
   }
+  const drawn: number[] = [];
   for (const b of o.b ?? []) {
-    const bd = addBond(d, ids[b[0]], ids[b[1]], b[2], (b[3] ?? 0) as BondStereo);
+    const bd = addBond(d, ids[b[0] as number], ids[b[1] as number], b[2] as number, (b[3] ?? 0) as BondStereo);
+    drawn.push(bd?.id ?? -1);
     if (bd && b[4]) bd.dbl = b[4] as DoublePos;
+    if (bd && b[5]) bd.disp = LOOKS[(b[5] as number) - 1];
+    if (bd && b[6]) bd.color = String(b[6]);
+    if (bd && b[7]) bd.highlight = String(b[7]);
   }
   for (const a of o.ar ?? []) d.arrows.push({ id: newId(d), x1: a[0], y1: a[1], x2: a[2], y2: a[3], kind: a[4] ?? "forward" });
   for (const p of o.p ?? []) d.pluses.push({ id: newId(d), x: p[0], y: p[1] });
   for (const t of o.t ?? []) d.texts.push({ id: newId(d), x: t[0], y: t[1], text: t[2] });
+  for (const [i, color, bold, start] of o.tl ?? []) { const t = d.texts[i]; if (t) { t.color = color; if (bold) t.bold = true; if (start) t.align = "left"; } }
+  if (o.f?.length) d.areas = o.f.map(([list, color]) => ({ bonds: list.map((i) => drawn[i]), color }));
   return d;
 }
 

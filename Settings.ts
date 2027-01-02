@@ -5,10 +5,11 @@ import { SentModal } from './universal/plugin/net';
 import { STAMP_SERVICES } from './universal/chem/timestamp';
 import { CHEM_PASTE } from './universal/plugin/clipboard';
 import { languageChoices, obsidianLanguage, setLanguage } from './universal/i18n/i18n';
-import { App, Modal, PluginSettingTab, Setting as ObsidianSetting, Notice } from 'obsidian';
+import { findXtb } from './universal/plugin/xtbrun';
+import { XTB_SOLVENTS } from './universal/chem/xtb';
+import { App, Modal, Platform, PluginSettingTab, Setting as ObsidianSetting, Notice } from 'obsidian';
 import type ChemEditPlugin from './main';
 import { settingShown } from './universal/plugin/simple';
-import { setHtml } from './utils';
 import { JOURNAL_STYLES, setJournalStyle } from './universal/chem/journals';
 import { openFeedback } from './universal/plugin/feedback';
 
@@ -117,6 +118,9 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
     onlineLookup: true
 };
 
+/** a saved text setting, or its default */
+const textOf = (v: unknown, standard: string) => typeof v === 'string' ? v : standard;
+
 export class ChemEditSettingTab extends PluginSettingTab {
     plugin: ChemEditPlugin; 
     
@@ -198,23 +202,23 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(labSec).setName('Final record (PDF)').setDesc('A button on completed experiments: one PDF with everything readable, the original note and files inside, and its checksum in the note.')
             .addToggle(t => t.setValue(ust.elnRecord !== false).onChange(async (v) => { ust.elnRecord = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Trusted time stamp for final records').setDesc('Shows that the record existed at that time (RFC 3161). Only the checksum is sent, never your data. For “Another service…” put its address in the box. In the EU, only the stamp of a qualified (eIDAS) service is presumed correct by law.')
-            .addDropdown(d => d.addOptions(STAMP_SERVICES).setValue(String(ust.recordStamp ?? '')).onChange(async (v) => { ust.recordStamp = v; await this.plugin.saveSettings(); }))
-            .addText(t => t.setPlaceholder('https://…').setValue(String(ust.recordStampUrl ?? '')).onChange(async (v) => { ust.recordStampUrl = v.trim(); await this.plugin.saveSettings(); }));
+            .addDropdown(d => d.addOptions(STAMP_SERVICES).setValue(textOf(ust.recordStamp, '')).onChange(async (v) => { ust.recordStamp = v; await this.plugin.saveSettings(); }))
+            .addText(t => t.setPlaceholder('https://…').setValue(textOf(ust.recordStampUrl, '')).onChange(async (v) => { ust.recordStampUrl = v.trim(); await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Back up experiments').setDesc('A dated copy of all experiments with their files, in one .eln file (a ZIP that opens without ChemEdit). Made on a computer when an experiment has changed; the last 5 are kept, older ones go to the trash. The copies lie in this vault: for safety against a lost disk, sync or copy that folder to another place.')
-            .addDropdown(d => d.addOptions(BACKUPS).setValue(String(ust.backupEvery ?? 'off')).onChange(async (v) => { ust.backupEvery = v; await this.plugin.saveSettings(); void backupIfDue(this.plugin.uni); }))
-            .addText(t => t.setPlaceholder('ChemEdit backups').setValue(String(ust.backupFolder ?? '')).onChange(async (v) => { ust.backupFolder = v.trim().replace(/^\/+|\/+$/g, ''); await this.plugin.saveSettings(); }))
+            .addDropdown(d => d.addOptions(BACKUPS).setValue(textOf(ust.backupEvery, 'off')).onChange(async (v) => { ust.backupEvery = v; await this.plugin.saveSettings(); void backupIfDue(this.plugin.uni); }))
+            .addText(t => t.setPlaceholder('ChemEdit backups').setValue(textOf(ust.backupFolder, '')).onChange(async (v) => { ust.backupFolder = v.trim().replace(/^\/+|\/+$/g, ''); await this.plugin.saveSettings(); }))
             .addButton(b => b.setButtonText('Back up now').onClick(() => { void backupNow(this.plugin.uni); }));
         new Setting(labSec).setName('Use list files as inventory').setDesc('A .csv, .xlsx or .dwar file in the inventory or compounds folder is shown there as one searchable list (text, structure, formula, mass) and offered while you type a reagent. The file is only read. Off: such files are ignored.')
             .addToggle(t => t.setValue(ust.stockLists !== false).onChange(async (v) => { ust.stockLists = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Experiments as folder notes').setDesc('New experiments become ELN/EXP-001/EXP-001.md; their photos and files go into that folder.').addToggle(t => t.setValue(!!ust.elnFolderNotes).onChange(async (v) => { ust.elnFolderNotes = v; await this.plugin.saveSettings(); }));
-        new Setting(labSec).setName('Inbox folder').setDesc('Drop photos, spectra (JCAMP-DX), Excel files here: a file whose name holds an experiment code is moved into that experiment.').addText(t => t.setPlaceholder('ELN/Inbox').setValue(String(ust.elnInboxFolder ?? 'ELN/Inbox')).onChange(async (v) => { ust.elnInboxFolder = v.replace(/^\/|\/$/g, ''); await this.plugin.saveSettings(); }))
+        new Setting(labSec).setName('Inbox folder').setDesc('Drop photos, spectra (JCAMP-DX), Excel files here: a file whose name holds an experiment code is moved into that experiment.').addText(t => t.setPlaceholder('ELN/Inbox').setValue(textOf(ust.elnInboxFolder, 'ELN/Inbox')).onChange(async (v) => { ust.elnInboxFolder = v.replace(/^\/|\/$/g, ''); await this.plugin.saveSettings(); }))
             .addButton(b => b.setButtonText('File now').onClick(() => { void (this.plugin.app as unknown as { commands: { executeCommandById(id: string): boolean } }).commands.executeCommandById(this.plugin.manifest.id + ':eln-file-inbox'); }));
         new Setting(labSec).setName('File the inbox automatically').setDesc('As soon as a file appears in the inbox folder.').addToggle(t => t.setValue(ust.elnInboxAuto !== false).onChange(async (v) => { ust.elnInboxAuto = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Read the experiment code from photos').setDesc('“Lab photo” looks for a code such as EXP253 on a piece of paper in the picture and fills it in. It works offline; no picture leaves the device. Off: you type or pick the experiment.').addToggle(t => t.setValue(ust.elnPhotoOcr !== false).onChange(async (v) => { ust.elnPhotoOcr = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Show the files of the experiment’s folder').setDesc('Under the table: photos, TLC plates, spectra and other files that lie in the folder, with a button for those that are not in the note yet.').addToggle(t => t.setValue(ust.elnShowFiles !== false).onChange(async (v) => { ust.elnShowFiles = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Show the procedure under the table').setDesc('An experimental paragraph whose names and amounts follow the table. Off: it is only hidden, text you wrote stays in the note.').addToggle(t => t.setValue(ust.elnProcedure !== false).onChange(async (v) => { ust.elnProcedure = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Paste from ChemDraw').setDesc('What Ctrl+V does in a note when a ChemDraw drawing is on the clipboard (desktop app). Choose “Do nothing special” to get the picture as before.')
-            .addDropdown(d => d.addOptions(CHEM_PASTE).setValue(String(ust.chemPaste ?? 'auto')).onChange(async (v) => { ust.chemPaste = v; await this.plugin.saveSettings(); }));
+            .addDropdown(d => d.addOptions(CHEM_PASTE).setValue(textOf(ust.chemPaste, 'auto')).onChange(async (v) => { ust.chemPaste = v; await this.plugin.saveSettings(); }));
         new Setting(labSec).setName('Report a problem or suggestion').setDesc('Prepare a GitHub issue (or copy the text) with optional system info.').addButton(b => b.setButtonText('Report…').onClick(() => openFeedback(this.plugin.uni)));
 
         const planSec = this.createAccordion(containerEl, "Synthesis plans", "🗺️");
@@ -245,8 +249,8 @@ export class ChemEditSettingTab extends PluginSettingTab {
         if (this.plugin.settings.enableScripting) {
             const storeWrap = scriptSec.createDiv({ attr: { style: "padding: 15px; background: var(--background-secondary-alt); border: 1px solid var(--background-modifier-border); border-radius: 8px; margin: 15px 0; display: flex; justify-content: space-between; align-items: center;" }});
             const storeText = storeWrap.createDiv();
-            storeText.createEl("div", { text: "ChemEdit Script Store", attr: { style: "font-weight: 600; color: var(--text-normal);" }});
-            storeText.createEl("div", { text: "Browse and install community macros.", attr: { style: "font-size: 12px; color: var(--text-muted); margin-top: 4px;" }});
+            storeText.createDiv({ text: "ChemEdit Script Store", attr: { style: "font-weight: 600; color: var(--text-normal);" }});
+            storeText.createDiv({ text: "Browse and install community macros.", attr: { style: "font-size: 12px; color: var(--text-muted); margin-top: 4px;" }});
             const openStoreBtn = storeWrap.createEl("button", { text: "Browse Scripts", cls: "mod-cta" });
             openStoreBtn.onclick = () => { new Notice("Script Store coming soon!"); };
             new Setting(scriptSec).setName('Scripts folder').setDesc('Folder containing custom .js scripts.').addText(text => text.setPlaceholder('ChemEdit/Scripts').setValue(this.plugin.settings.scriptsFolder).onChange(async (v) => { this.plugin.settings.scriptsFolder = v; await this.plugin.saveSettings(); }));
@@ -273,6 +277,22 @@ export class ChemEditSettingTab extends PluginSettingTab {
         new Setting(renderSec).setName('Colours in a light theme').setDesc('Colours of SMILES drawings.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.lightTheme).onChange(async (value) => { this.plugin.settings.lightTheme = value; await this.plugin.saveSettings(); this.plugin.refreshNotes(); }));
         new Setting(renderSec).setName('Colours in a dark theme').setDesc('A choice that cannot be read on a dark page is shown in its light version.').addDropdown(dropdown => dropdown.addOptions(themeOptions).setValue(this.plugin.settings.darkTheme).onChange(async (value) => { this.plugin.settings.darkTheme = value; await this.plugin.saveSettings(); this.plugin.refreshNotes(); }));
         new Setting(renderSec).setName('Draw button in notes').setDesc('A hexagon at the top right of every note. Useful when the left bar of Obsidian is hidden.').addToggle(t => t.setValue(this.plugin.settings.headerButton).onChange(async (v) => { this.plugin.settings.headerButton = v; await this.plugin.saveSettings(); this.plugin.updateHeaderButtons(); }));
+
+        const threeSec = this.createAccordion(containerEl, "3D view", "🧊");
+        const u3 = this.plugin.uni.settings, save3 = async () => { await this.plugin.saveSettings(); };
+        new Setting(threeSec).setName('3D preview look').setDesc('How a structure looks in a ```chem3d block and in the 3D window.').addDropdown(d => d.addOptions({ ball: 'Ball and stick', stick: 'Sticks', space: 'Space filling', wire: 'Wire' }).setValue(u3.model3dStyle).onChange(async (v) => { u3.model3dStyle = v as typeof u3.model3dStyle; await save3(); }));
+        new Setting(threeSec).setName('3D colours').setDesc('Soft: calmer versions of the usual element colours. Classic: the standard CPK set of Jmol.').addDropdown(d => d.addOptions({ soft: 'Soft', cpk: 'Classic (CPK)' }).setValue(u3.model3dColours).onChange(async (v) => { u3.model3dColours = v as typeof u3.model3dColours; await save3(); }));
+        new Setting(threeSec).setName('Files with 3D coordinates').setDesc('How ![[file.xyz]] and an opened file look. One file: ![[file.xyz|2d]] or ![[file.mol|3d]].').addDropdown(d => d.addOptions({ auto: 'In 3D', never: 'As a flat drawing' }).setValue(u3.files3d).onChange(async (v) => { u3.files3d = v as typeof u3.files3d; await save3(); this.plugin.refreshNotes(); }));
+        new Setting(threeSec).setName('3D preview: hydrogens').setDesc('Show the hydrogens the 3D shape adds.').addToggle(t => t.setValue(u3.model3dHydrogens).onChange(async (v) => { u3.model3dHydrogens = v; await save3(); }));
+        new Setting(threeSec).setName('Optimize 3D shapes').setDesc('Relaxes the 3D shape of a drawing with the MMFF94 force field. Off: a quick estimate.').addToggle(t => t.setValue(u3.optimize3d).onChange(async (v) => { u3.optimize3d = v; await save3(); }));
+        if (Platform.isDesktopApp) {
+            const say = (v: string) => { const p = findXtb(v); return p ? `Found: ${p}` : v.trim() ? 'Not found there' : 'Not found'; };
+            const xs = new Setting(threeSec).setName('xtb program').setDesc('Optional, for solvents. ChemEdit has its own GFN2-xTB for molecules in vacuum. With the free program xtb on this computer, the 3D view can also calculate in a solvent. Paste its folder or the program; empty: the usual places are searched.');
+            const state = xs.controlEl.createSpan({ cls: 'ce-xtb-state', text: say(u3.xtbPath) });
+            xs.addText(t => t.setPlaceholder('C:\\…\\xtb').setValue(u3.xtbPath).onChange(async (v) => { u3.xtbPath = v.trim(); state.setText(say(v)); await save3(); }));
+            new Setting(threeSec).setName('xtb solvent').setDesc('The solvent model is ALPB.').addDropdown(d => d.addOptions(XTB_SOLVENTS).setValue(u3.xtbSolvent).onChange(async (v) => { u3.xtbSolvent = v; await save3(); }));
+        }
+        new Setting(threeSec).setName('3D preview height (px)').setDesc('Height of a ```chem3d block or a 3D file in a note.').addText(t => t.setValue(String(u3.model3dHeight)).onChange(async (v) => { u3.model3dHeight = parseInt(v) || 300; await save3(); }));
 
         const pasteSec = this.createAccordion(containerEl, "Smart paste & inline embeds", "📋");
         new Setting(pasteSec).setName('Auto-format pasted SMILES').addToggle(toggle => toggle.setValue(this.plugin.settings.smartPasteSmiles).onChange(async (value) => { this.plugin.settings.smartPasteSmiles = value; await this.plugin.saveSettings(); }));

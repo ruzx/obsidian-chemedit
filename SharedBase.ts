@@ -2,7 +2,7 @@
 import { App, Modal, Notice, TFile, parseYaml, moment, normalizePath } from 'obsidian';
 import { askOnline } from './universal/plugin/net';
 import { ChemDataEngine } from './ChemDataEngine';
-import { setHtml } from './utils';
+import { pubchemSmiles, setHtml } from './utils';
 
 export class ChemDatabaseRenderer {
     plugin: any;
@@ -13,26 +13,26 @@ export class ChemDatabaseRenderer {
 
     async renderDatabase(source: string, el: HTMLElement, ctx: any) {
         let config: any = {};
-        try { config = parseYaml(source); } catch (e) { config = { type: 'library', folder: '', layout: 'table' }; }
+        try { config = parseYaml(source); } catch  { config = { type: 'library', folder: '', layout: 'table' }; }
 
         const folderPath = config.folder || config.path || "";
         const dbType = config.type || "library"; // "library", "inventory", "eln", "equipment"
         const layout = config.layout || "table"; // "table" or "grid"
 
         if (!folderPath) {
-            el.createEl("div", { text: "⚠️ Please specify a folder (e.g., path: Library/)", cls: "color-text-error" });
+            el.createDiv({ text: "⚠️ Please specify a folder (e.g., path: Library/)", cls: "color-text-error" });
             return;
         }
 
         const folder = this.plugin.app.vault.getAbstractFileByPath(folderPath);
         if (!folder) {
             const errWrap = el.createDiv();
-            errWrap.createEl("span", { text: `Folder not found: ${folderPath}. `, cls: "color-text-error" });
+            errWrap.createSpan({ text: `Folder not found: ${folderPath}. `, cls: "color-text-error" });
             const createBtn = errWrap.createEl("button", { text: "Create Folder", attr: { style: "padding: 2px 8px; font-size: 11px;" }});
             createBtn.onclick = async () => {
                 await this.plugin.app.vault.createFolder(folderPath);
                 new Notice(`Created folder: ${folderPath}`);
-                this.renderDatabase(source, el, ctx); 
+                void this.renderDatabase(source, el, ctx); 
             };
             return;
         }
@@ -93,7 +93,7 @@ export class ChemDatabaseRenderer {
         
         const addBtn = rightTools.createEl("button", { text: "➕ Add Item", cls: "mod-cta", attr: { style: "font-size: 12px; height: 28px;" }});
 
-        const files = (folder as any).children.filter((f: any) => f instanceof TFile && f.extension === 'md');
+        const files = (folder).children.filter((f: any) => f instanceof TFile && f.extension === 'md');
 
         // --- GRID LAYOUT ---
         if (layout === 'grid' || layout === 'cards') {
@@ -128,7 +128,7 @@ export class ChemDatabaseRenderer {
                     const previewWrapper = card.createDiv({ attr: { style: "height: 160px; display: flex; align-items: center; justify-content: center; background: var(--background-secondary); border-bottom: 1px solid var(--background-modifier-border); padding: 10px;" }});
                     setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:12px;">⏳</span>`);
                     
-                    window.requestAnimationFrame(async () => {
+                    window.requestAnimationFrame(() => { void (async () => {
                         const originalW = this.plugin.settings.width; const originalH = this.plugin.settings.height;
                         this.plugin.settings.width = 200; this.plugin.settings.height = 140;
                         try {
@@ -143,26 +143,26 @@ export class ChemDatabaseRenderer {
                             else setHtml(previewWrapper, `<span class="color-text-muted">No structure</span>`);
                         } catch { previewWrapper.setText(`❌`); }
                         finally { this.plugin.settings.width = originalW; this.plugin.settings.height = originalH; }
-                    });
+                    })(); });
                 }
 
                 const details = card.createDiv({ attr: { style: "padding: 12px; display: flex; flex-direction: column; gap: 4px;" }});
-                details.createEl("div", { text: fm.name || file.basename, attr: { style: "font-weight: 600; font-size: 14px; color: var(--text-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" }});
+                details.createDiv({ text: fm.name || file.basename, attr: { style: "font-weight: 600; font-size: 14px; color: var(--text-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" }});
                 
                 const metaRow = details.createDiv({ attr: { style: "display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted);" }});
                 if (dbType === 'equipment') {
-                    metaRow.createEl("span", { text: fm.location || "Unassigned" });
-                    metaRow.createEl("span", { text: fm.status || "Available" });
+                    metaRow.createSpan({ text: fm.location || "Unassigned" });
+                    metaRow.createSpan({ text: fm.status || "Available" });
                 } else {
-                    metaRow.createEl("span", { text: fm.formula || "-" });
-                    metaRow.createEl("span", { text: fm.mw ? `${fm.mw} g/mol` : "-" });
+                    metaRow.createSpan({ text: fm.formula || "-" });
+                    metaRow.createSpan({ text: fm.mw ? `${fm.mw} g/mol` : "-" });
                 }
 
                 const searchableText = `${fm.name} ${fm.formula} ${smiles} ${file.basename} ${fm.location} ${fm.status}`.toLowerCase();
                 rows.push({ el: card, text: searchableText, smiles: smiles });
             }
 
-            if (rows.length === 0) gridContainer.createEl("div", { text: "No items found.", attr: { style: "grid-column: 1 / -1; text-align: center; padding: 20px; color: var(--text-muted);" }});
+            if (rows.length === 0) gridContainer.createDiv({ text: "No items found.", attr: { style: "grid-column: 1 / -1; text-align: center; padding: 20px; color: var(--text-muted);" }});
 
         } else {
             // --- TABLE LAYOUT ---
@@ -237,7 +237,7 @@ export class ChemDatabaseRenderer {
                     toggleBtn.onclick = async () => {
                         const newStatus = displayStatus === 'Available' ? 'In Use' : 'Available';
                         await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: any) => { frontmatter.status = newStatus; });
-                        this.renderDatabase(source, el, ctx); 
+                        void this.renderDatabase(source, el, ctx); 
                     };
             
                     searchableText += ` ${fm.name} ${fm.location} ${fm.status}`;
@@ -268,7 +268,7 @@ export class ChemDatabaseRenderer {
                             frontmatter.checked_out_by = user;
                             frontmatter.last_updated = moment().format("YYYY-MM-DD");
                         });
-                        this.renderDatabase(source, el, ctx);
+                        void this.renderDatabase(source, el, ctx);
                     };
             
                     const qrBtn = actionTd.createEl("button", { text: "🖨️ QR Label", attr: { style: "font-size: 10px; padding: 2px 6px;" }});
@@ -317,7 +317,7 @@ export class ChemDatabaseRenderer {
                     
                     const tdSmiles = row.createEl("td", { attr: { style: "padding: 10px;" }});
                     const sCode = tdSmiles.createEl("code", { text: rowSmiles.length > 20 ? rowSmiles.substring(0,20)+'...' : rowSmiles, attr: { style: "font-size: 11px; cursor: copy;" }});
-                    sCode.onclick = (e) => { e.stopPropagation(); navigator.clipboard.writeText(rowSmiles); new Notice("Copied SMILES!"); };
+                    sCode.onclick = (e) => { e.stopPropagation(); void navigator.clipboard.writeText(rowSmiles); new Notice("Copied SMILES!"); };
 
                     searchableText += ` ${fm.name} ${fm.formula} ${rowSmiles}`;
                 }
@@ -336,13 +336,13 @@ export class ChemDatabaseRenderer {
 
         addBtn.onclick = () => {
             if (dbType === 'inventory') {
-                new AddInventoryModal(this.plugin.app, this.plugin, folderPath, () => this.renderDatabase(source, el, ctx)).open();
+                new AddInventoryModal(this.plugin.app, this.plugin, folderPath, () => void this.renderDatabase(source, el, ctx)).open();
             } else if (dbType === 'equipment') {
-                this.createEquipmentFile(folderPath, () => this.renderDatabase(source, el, ctx));
+                void this.createEquipmentFile(folderPath, () => void this.renderDatabase(source, el, ctx));
             } else if (dbType === 'eln') {
                 this.plugin.uni.newExperiment(folderPath);
             } else {
-                addCompoundToLibrary(this.plugin.app, this.plugin, folderPath, () => this.renderDatabase(source, el, ctx));
+                addCompoundToLibrary(this.plugin.app, this.plugin, folderPath, () => void this.renderDatabase(source, el, ctx));
             }
         };
     }
@@ -380,7 +380,7 @@ last_maintenance: "${moment().format("YYYY-MM-DD")}"
         const previewWrapper = td.createDiv({ attr: { style: `width: ${w}px; height: ${h}px; display: flex; align-items: center; justify-content: center;` }});
         setHtml(previewWrapper, `<span class="color-text-muted" style="font-size:10px;">⏳</span>`);
         
-        window.requestAnimationFrame(async () => {
+        window.requestAnimationFrame(() => { void (async () => {
             const originalW = this.plugin.settings.width; const originalH = this.plugin.settings.height;
             this.plugin.settings.width = w; this.plugin.settings.height = h;
             try {
@@ -397,7 +397,7 @@ last_maintenance: "${moment().format("YYYY-MM-DD")}"
                 } else setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`);
             } catch { setHtml(previewWrapper, `<span class="color-text-muted">Error</span>`); }
             finally { this.plugin.settings.width = originalW; this.plugin.settings.height = originalH; }
-        });
+        })(); });
     }
 }
 
@@ -407,6 +407,7 @@ export function addCompoundToLibrary(app: App, plugin: any, folder: string, onCo
         let mw = 0; let formula = "";
         
         try {
+            await ChemDataEngine.init();
             const chemData = ChemDataEngine.getPropertiesFromSmiles(smi);
             if (chemData) { mw = chemData.mw; formula = chemData.formula; }
             
@@ -415,7 +416,7 @@ export function addCompoundToLibrary(app: App, plugin: any, folder: string, onCo
                 const props = res.json.PropertyTable.Properties[0];
                 name = props.Title || name;
             }
-        } catch(e) {}
+        } catch { /* not needed here */ }
         
         const safeName = name.replace(/[\\/:"*?<>|]/g, '_');
         const content = `---
@@ -457,7 +458,7 @@ export class AddInventoryModal extends Modal {
 
         const grid = contentEl.createDiv({ attr: { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;" }});
         const addInput = (label: string, key: keyof typeof this.data) => {
-            const w = grid.createDiv(); w.createEl("div", { text: label, cls: "color-text-muted", attr: { style: "font-size:12px;"}});
+            const w = grid.createDiv(); w.createDiv({ text: label, cls: "color-text-muted", attr: { style: "font-size:12px;"}});
             const i = w.createEl("input", { type: "text", value: this.data[key]?.toString(), attr: { style: "width:100%;" }});
             i.onchange = (e: any) => (this.data as any)[key] = e.target.value;
             return i;
@@ -511,13 +512,13 @@ smiles: "${this.data.smiles}"
             const res = await askOnline(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(this.data.name)}/property/IsomericSMILES,MolecularWeight,MolecularFormula/JSON`);
             if (res.status === 200) {
                 const props = res.json.PropertyTable.Properties[0];
-                this.data.smiles = props.IsomericSMILES || "";
+                this.data.smiles = pubchemSmiles(props);
                 this.data.mw = parseFloat(props.MolecularWeight);
                 this.data.formula = props.MolecularFormula;
                 this.contentEl.empty(); this.onOpen(); 
                 new Notice("Auto-fill successful!");
             }
-        } catch(e) {
+        } catch {
             new Notice("Could not find chemical data.");
         }
     }
@@ -550,9 +551,9 @@ export class QrCodeModal extends Modal {
             // Stub QR Code output securely until npm 'qrcode' is included in project
             // this.qrDataUrl = await QRCode.toDataURL(obsidianUri, { width: 150, margin: 1 });
             // qrContainer.createEl("img", { attr: { src: this.qrDataUrl, width: "150", height: "150" }});
-            qrContainer.createEl("span", { text: "QR code functionality coming soon.", attr: { style: "color: var(--text-muted); font-size: 11px; text-align: center;" }});
-        } catch (err) {
-            qrContainer.createEl("span", { text: "Failed to generate QR code offline.", cls: "color-text-error" });
+            qrContainer.createSpan({ text: "QR code functionality coming soon.", attr: { style: "color: var(--text-muted); font-size: 11px; text-align: center;" }});
+        } catch  {
+            qrContainer.createSpan({ text: "Failed to generate QR code offline.", cls: "color-text-error" });
         }
 
         const printBtn = contentEl.createEl("button", { text: "Print Label", cls: "mod-cta", attr: { style: "width: 100%;" }});

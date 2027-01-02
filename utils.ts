@@ -7,6 +7,9 @@ import { createRoot as reactCreateRoot } from 'react-dom/client';
 // React 18 root factory (kept as an exported variable for backwards compatibility)
 export const createRoot: any = reactCreateRoot || null;
 
+/** Coordinate files: shown in 3D, in notes and in a tab of their own. */
+export const EXTS_3D = ['xyz', 'pdb', 'ent', 'cif', 'mmcif', 'mol2'];
+
 /** New text file; makes its folder first (a new vault has none of them yet). */
 export async function createFile(app: App, path: string, text: string): Promise<TFile> {
     const p = normalizePath(path), dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
@@ -59,12 +62,12 @@ export function embedDataInSvg(svgStr: string, data: string, format: string): st
         const injection = `\n<desc id="ketcher-data" data-format="${format}">${base64Data}</desc>\n`;
         if (svgStr.includes('id="ketcher-data"')) return svgStr.replace(/<desc id="ketcher-data"[^>]*>.*?<\/desc>/is, injection);
         return svgStr.replace(/(<svg[^>]*>)/i, `$1${injection}`);
-    } catch (e) { return svgStr; }
+    } catch  { return svgStr; }
 }
 
 export function extractDataFromSvg(svgStr: string): { format: string, data: string } | null {
     const match = svgStr.match(/<desc id="ketcher-data" data-format="([^"]+)">([\s\S]*?)<\/desc>/i);
-    if (match) { try { return { format: match[1], data: base64ToUtf8(match[2].trim()) }; } catch (e) { return null; } }
+    if (match) { try { return { format: match[1], data: base64ToUtf8(match[2].trim()) }; } catch  { return null; } }
     return null;
 }
 
@@ -143,7 +146,7 @@ export function htmlToFragment(html: string, contextTag = 'div'): DocumentFragme
     if (!path.length) return frag;
     let node: Element | null = frag.querySelector(path[0]);
     for (const p of path.slice(1)) node = node ? node.querySelector(`:scope > ${p}`) : null;
-    const out = document.createDocumentFragment();
+    const out = createFragment();
     if (node) while (node.firstChild) out.appendChild(node.firstChild);
     return out;
 }
@@ -275,4 +278,13 @@ export function makeSvgThemeAware(svg: SVGSVGElement): void {
         }
     }
     svg.addClass('chemedit-theme-aware');
+}
+
+/** SMILES from a PubChem property record. PubChem renamed IsomericSMILES to SMILES in 2025, so take whichever name is there. */
+export function pubchemSmiles(props: Record<string, unknown> | undefined): string {
+    for (const key of ['SMILES', 'IsomericSMILES', 'ConnectivitySMILES', 'CanonicalSMILES']) {
+        const v = props?.[key];
+        if (typeof v === 'string' && v) return v;
+    }
+    return '';
 }

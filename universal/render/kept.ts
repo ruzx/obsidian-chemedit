@@ -6,7 +6,8 @@ import { parseXml, XNode } from "../chem/formats";
 /** What the renderer needs from an opened CDXML file: its bond length (points), header XML (for the colour table) and the objects to draw. */
 export interface CdxmlKeep { bl: number; head: string[]; objects: string[] }
 
-export interface KeptRender { svg: string; minX: number; minY: number; maxX: number; maxY: number }
+/** `parts`: one picture per object with its place in the drawing order (CDXML Z), so that an arrow lies on a filled panel and not under it. */
+export interface KeptRender { parts: Array<{ z: number; svg: string }>; minX: number; minY: number; maxX: number; maxY: number }
 
 const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
 const nums = (s: string | undefined) => (s ?? "").trim().split(/\s+/).filter(Boolean).map(Number);
@@ -29,7 +30,7 @@ function colourTable(keep: CdxmlKeep): string[] {
 export function renderKept(keep: CdxmlKeep, bl: number, lw: number, ink: string): KeptRender {
   const k = bl / keep.bl; // points -> px
   const colours = colourTable(keep);
-  const out: string[] = [];
+  const out: string[] = [], parts: KeptRender["parts"] = [];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const ext = (x: number, y: number) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; };
   const colorOf = (x: XNode) => {
@@ -51,9 +52,12 @@ export function renderKept(keep: CdxmlKeep, bl: number, lw: number, ink: string)
     ext(bx + px * W, by + py * W); ext(bx - px * W, by - py * W);
   };
 
+  // CurveType is a sum of bits: 1 closed, 2 dashed, 4 bold, 8/16 arrowhead at the end/start, 128 filled
+  const curveBits = (x: XNode) => (/^\d+$/.test(x.attr.CurveType ?? "") ? parseInt(x.attr.CurveType) : 0);
+
   const stroke = (col: string, x: XNode) => {
-    const dash = x.attr.LineType === "Dashed" || x.attr.CurveType?.includes("Dashed") ? ` stroke-dasharray="${n2(lw * 4)} ${n2(lw * 3)}"` : "";
-    const bold = x.attr.LineType === "Bold" ? 2.5 : 1;
+    const dash = x.attr.LineType === "Dashed" || x.attr.CurveType?.includes("Dashed") || curveBits(x) & 2 ? ` stroke-dasharray="${n2(lw * 4)} ${n2(lw * 3)}"` : "";
+    const bold = x.attr.LineType === "Bold" || curveBits(x) & 4 ? 2.5 : 1;
     return `stroke="${col}" stroke-width="${n2(lw * bold)}" fill="none"${dash}`;
   };
 
@@ -176,13 +180,13 @@ export function renderKept(keep: CdxmlKeep, bl: number, lw: number, ink: string)
     const first = triples ? 1 : 0, lastA = triples ? pts.length - 2 : pts.length - 1;
     let d = `M${n2(pts[first].x)} ${n2(pts[first].y)}`;
     for (let i = first; i + 3 <= lastA; i += 3) d += ` C${n2(pts[i + 1].x)} ${n2(pts[i + 1].y)} ${n2(pts[i + 2].x)} ${n2(pts[i + 2].y)} ${n2(pts[i + 3].x)} ${n2(pts[i + 3].y)}`;
-    const closed = /Closed/.test(x.attr.CurveType ?? "");
-    const filled = /Filled/.test(x.attr.CurveType ?? "") || x.attr.FillType === "Solid";
+    const closed = /Closed/.test(x.attr.CurveType ?? "") || !!(curveBits(x) & 1);
+    const filled = /Filled/.test(x.attr.CurveType ?? "") || !!(curveBits(x) & 128) || x.attr.FillType === "Solid";
     out.push(`<path d="${d}${closed ? "Z" : ""}" ${filled ? `fill="${col}" stroke="none"` : stroke(col, x)}/>`);
     for (let i = first; i <= lastA; i++) ext(pts[i].x, pts[i].y);
     const dir = (a: { x: number; y: number }, b: { x: number; y: number }) => { const L = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: (b.x - a.x) / L, y: (b.y - a.y) / L }; };
-    if (x.attr.ArrowheadHead) { const u = dir(pts[lastA - 1], pts[lastA]); head(pts[lastA], u.x, u.y, col, x.attr.ArrowheadHead); }
-    if (x.attr.ArrowheadTail) { const u = dir(pts[first + 1], pts[first]); head(pts[first], u.x, u.y, col, x.attr.ArrowheadTail); }
+    if (x.attr.ArrowheadHead) { let i = lastA - 1; while (i > first && Math.hypot(pts[i].x - pts[lastA].x, pts[i].y - pts[lastA].y) < 0.01) i--; const u = dir(pts[i], pts[lastA]); head(pts[lastA], u.x, u.y, col, x.attr.ArrowheadHead); }
+    if (x.attr.ArrowheadTail) { let i = first + 1; while (i < lastA && Math.hypot(pts[i].x - pts[first].x, pts[i].y - pts[first].y) < 0.01) i++; const u = dir(pts[i], pts[first]); head(pts[first], u.x, u.y, col, x.attr.ArrowheadTail); }
   };
 
   const placeholder = (x: XNode) => {
@@ -198,11 +202,14 @@ export function renderKept(keep: CdxmlKeep, bl: number, lw: number, ink: string)
   for (const raw of keep.objects) {
     const x = parseXml(raw).children[0];
     if (!x) continue;
+    const from = out.length;
     if (x.tag === "graphic") drawGraphic(x);
     else if (x.tag === "arrow") drawArrow(x);
     else if (x.tag === "curve") drawCurve(x);
     else if (x.tag === "bracketedgroup" || x.tag === "bracketattachment" || x.tag === "crossingbond" || x.tag === "objecttag" || x.tag === "chemicalproperty" || x.tag === "altgroup" || x.tag === "geometry" || x.tag === "constraint" || x.tag === "splitter" || x.tag === "scheme" || x.tag === "step") continue; // no geometry of their own
     else placeholder(x);
+    const z = parseInt(x.attr.Z ?? "");
+    if (out.length > from) parts.push({ z: Number.isFinite(z) ? z : -1e9, svg: out.slice(from).join("") });
   }
-  return { svg: out.join(""), minX, minY, maxX, maxY };
+  return { parts, minX, minY, maxX, maxY };
 }

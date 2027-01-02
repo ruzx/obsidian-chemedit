@@ -22,19 +22,19 @@ export class ChemFileView extends TextFileView {
         // formats that Ketcher can also write are saved as what they are (before, a .ket file was saved as MOL)
         const format = ['cdxml', 'ket', 'rxn', 'sdf', 'inchi', 'smarts', 'fasta', 'sequence', 'idt', 'helm'].includes(ext) ? ext : 'mol';
         
-        window.requestAnimationFrame(async () => { 
+        window.requestAnimationFrame(() => { void (async () => { 
             const previewEl = await this.plugin.renderMoleculeToPreview(data, format); 
             wrapper.empty(); 
             if (previewEl) { wrapper.appendChild(previewEl); } 
             else { wrapper.appendChild(createErrorCard("Failed to load view")); } 
-        });
+        })(); });
         
         wrapper.ondblclick = () => {
-            new KetcherModal(this.plugin, this.data, format, async (newData, isFile, newFormat) => {
+            new KetcherModal(this.plugin, this.data, format, (newData, isFile, newFormat) => { void (async () => {
                 if (isFile) { new Notice(`Saved as new file: ${newData}`); return; }
                 if (this.file && (newFormat || format) !== ext) { if (!(await saveStructureFile(this.plugin, this.file, newData, newFormat || format))) return; }
-                this.data = newData; this.requestSave(); this.setViewData(newData, false); 
-            }).open();
+                this.data = newData; this.requestSave(); void this.setViewData(newData, false); 
+            })(); }).open();
         };
     }
     clear() { this.data = ""; this.contentEl.empty(); }

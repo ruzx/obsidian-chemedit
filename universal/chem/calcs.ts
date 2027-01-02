@@ -24,7 +24,7 @@ export const n = (v: unknown): number | null => {
   return isFinite(x) ? x : null;
 };
 const z = (v: unknown, def = 0) => n(v) ?? def;
-const str = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "object" ? "" : String(v as string | number | boolean));
+const str = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "object" ? "" : String(v));
 const F = 96485.332;
 const rows = (d: CalcData, k: string): Row[] => { const v = d[k]; if (Array.isArray(v)) return v as Row[]; const r: Row[] = []; d[k] = r; return r; };
 

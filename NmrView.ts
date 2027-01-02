@@ -231,7 +231,7 @@ export class NmrBlock extends MarkdownRenderChild {
         if (!svg) return;
         svg.removeAttribute('width'); svg.removeAttribute('height');
         const byOclIndex = new Map(this.pred.mol.atoms.map((a, k) => [a.id, k] as [number, number]));
-        const marks = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        const marks = createSvg('g');
         marks.setAttribute('class', 'ce-nmr-marks');
         svg.querySelectorAll('circle').forEach((c) => {
             const m = /:Atom:(\d+)$/.exec(c.getAttribute('id') || '');
@@ -241,14 +241,14 @@ export class NmrBlock extends MarkdownRenderChild {
             if (k === undefined) return;
             const a = this.pred.mol.atoms[k];
             const cx = c.getAttribute('cx') || '0', cy = c.getAttribute('cy') || '0';
-            const mark = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            const mark = createSvg('circle');
             mark.setAttribute('class', 'ce-nmr-atom');
             mark.setAttribute('data-a', String(k));
             mark.setAttribute('cx', cx); mark.setAttribute('cy', cy); mark.setAttribute('r', '9');
             marks.appendChild(mark);
             const relevant = this.tab === '13C' ? a.el === 'C' : a.h > 0;
             if (this.showNums && relevant) {
-                const tnum = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                const tnum = createSvg('text');
                 tnum.setAttribute('class', 'ce-nmr-anum');
                 tnum.setAttribute('x', String(+cx + 7)); tnum.setAttribute('y', String(+cy - 6));
                 tnum.textContent = String(k + 1);

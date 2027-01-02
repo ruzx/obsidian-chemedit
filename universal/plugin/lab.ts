@@ -9,7 +9,8 @@ import { tDate } from "../i18n/i18n";
 import type ChemEditPlugin from "./main";
 import { parseElnYaml, updateElnInFile, STATUSES, PromptModal } from "./eln";
 import { lookupCas } from "./names";
-import { searchVault, VaultHit } from "./vaultsearch";
+import { searchVault, VaultHit, type VaultQuery } from "./vaultsearch";
+import { parseSmarts } from "../chem/smarts";
 import { askConfirm } from "./attachments";
 import { StockPanel, addStockFile, stockFiles, stockSummary, loadStock, stockSuggestions } from "./stockview";
 import { openFeedback, logError } from "./feedback";
@@ -172,7 +173,7 @@ export class LabCore extends Component {
   private subQuery: ChemDoc | null = null;
   private expCache: ExpRow[] | null = null;
   private lastMd: MarkdownView | null = null;
-  private vs: { q: string; hits: VaultHit[] | null; busy: boolean; doc?: ChemDoc } = { q: "", hits: null, busy: false };
+  private vs: { q: string; hits: VaultHit[] | null; busy: boolean; doc?: ChemDoc; similar?: boolean } = { q: "", hits: null, busy: false };
   private findInput: HTMLInputElement | null = null;
   focus: string | undefined;
   /** project the synthesis map opens on (from a project card) */
@@ -259,7 +260,7 @@ export class LabCore extends Component {
     const tagsToo = !(this.fixedFolder && this.embed!.page === id);
     const out: Rec[] = [];
     for (const f of this.app.vault.getMarkdownFiles()) {
-      const fm = (this.app.metadataCache.getFileCache(f)?.frontmatter ?? null) as Fm | null;
+      const fm = (this.app.metadataCache.getFileCache(f)?.frontmatter ?? null);
       const inFolder = folder && f.path.startsWith(folder + "/");
       if (!inFolder && !(tagsToo && fm && hasTag(fm, m.tags))) continue;
       const d: Fm = fm ?? {};
@@ -275,7 +276,7 @@ export class LabCore extends Component {
     const tagsToo = !(this.fixedFolder && this.embed!.page === "experiments");
     const out: ExpRow[] = [];
     for (const f of this.app.vault.getMarkdownFiles()) {
-      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter as Fm | undefined;
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
       if (!(folder && f.path.startsWith(folder + "/")) && !(tagsToo && fm && hasTag(fm, ["experiment"]))) continue;
       const txt = await this.app.vault.cachedRead(f);
       const m = /```eln\s*\n([\s\S]*?)\n```/.exec(txt);
@@ -492,10 +493,13 @@ export class LabCore extends Component {
   private overviewFind() {
     const panel = this.main.createDiv({ cls: "ce-lab-panel ce-lab-find ce-lab-gap" });
     const h = panel.createDiv({ cls: "ce-lab-panelh" });
-    h.createSpan({ text: "Find in vault — substructure search" });
-    panel.createDiv({ cls: "ce-lab-muted", text: "Paste a SMILES or draw a fragment: lists every note whose experiments, compounds, structure blocks or structure files contain it." });
+    h.createSpan({ text: "Find in vault — structure search" });
+    panel.createDiv({ cls: "ce-lab-muted", text: "Paste a SMILES or draw a fragment: lists every note whose experiments, compounds, structure blocks or structure files contain it. A pattern also works, e.g. smarts:[NX3;H2]." });
     const row = panel.createDiv({ cls: "ce-lab-findrow" });
     const inp = row.createEl("input", { type: "text", cls: "ce-lab-findinp", value: this.vs.q, attr: { placeholder: "SMILES, e.g. c1ccc2ccccc2c1 (naphthalene)", "aria-label": "Substructure SMILES" } });
+    const mode = row.createEl("select", { cls: "dropdown", attr: { "aria-label": "Structure match" } });
+    mode.createEl("option", { value: "substructure", text: "Substructure" }); mode.createEl("option", { value: "similar", text: "Similar structure" });
+    mode.value = this.vs.similar ? "similar" : "substructure";
     const go = row.createEl("button", { cls: "mod-cta", text: "Search" });
     const draw = row.createEl("button", { text: "Draw…" });
     setIcon(draw.createSpan({ cls: "ce-lab-btnicon" }), "pen-tool");
@@ -507,9 +511,9 @@ export class LabCore extends Component {
       const hits = this.vs.hits;
       if (!hits) return;
       const q = this.vs.doc;
-      if (q) void stockSummary(this.plugin, out.createDiv(), "", q, "substructure", (page, f) => this.openStock(page, f.path, { struct: q }));
-      if (!hits.length) { out.createDiv({ cls: "ce-lab-empty", text: "No structure in the vault contains this fragment." }); return; }
-      out.createDiv({ cls: "ce-lab-muted", text: `${hits.length} note${hits.length === 1 ? "" : "s"} contain this substructure` });
+      if (q) void stockSummary(this.plugin, out.createDiv(), "", q, this.vs.similar ? "similar" : "substructure", (page, f) => this.openStock(page, f.path, { struct: q }));
+      if (!hits.length) { out.createDiv({ cls: "ce-lab-empty", text: this.vs.similar ? "No similar structure in the vault." : "No structure in the vault contains this fragment." }); return; }
+      out.createDiv({ cls: "ce-lab-muted", text: this.vs.similar ? `${hits.length} note${hits.length === 1 ? "" : "s"} with a similar structure, most similar first` : `${hits.length} note${hits.length === 1 ? "" : "s"} contain this substructure` });
       const list = out.createDiv({ cls: "ce-lab-findlist" });
       for (const hit of hits.slice(0, 40)) {
         const r = list.createDiv({ cls: "ce-lab-recent" });
@@ -517,22 +521,26 @@ export class LabCore extends Component {
         slot.dataset.fmt = hit.fmt;
         const tx = r.createDiv({ cls: "ce-lab-recentt" });
         tx.createDiv({ cls: "ce-lab-strong ce-lab-ellipsis", text: hit.file.basename });
-        tx.createDiv({ cls: "ce-lab-muted ce-lab-ellipsis", text: `${hit.where} · ${hit.file.parent?.path && hit.file.parent.path !== "/" ? hit.file.parent.path : "vault root"}` });
+        tx.createDiv({ cls: "ce-lab-muted ce-lab-ellipsis", text: `${hit.like !== undefined ? `${Math.round(hit.like * 100)} % · ` : ""}${hit.where} · ${hit.file.parent?.path && hit.file.parent.path !== "/" ? hit.file.parent.path : "vault root"}` });
         r.onclick = () => this.openNote(hit.file);
       }
       if (hits.length > 40) out.createDiv({ cls: "ce-lab-muted", text: `…and ${hits.length - 40} more — narrow the fragment to see fewer.` });
     };
     const run = async (doc?: ChemDoc) => {
       const q = inp.value.trim();
-      let qd = doc ?? null;
-      if (!qd) {
+      const similar = mode.value === "similar";
+      let query: VaultQuery | null = doc ? { doc, similar } : null;
+      if (!query) {
         if (!q) { new Notice("Enter a SMILES or click Draw"); return; }
-        try { qd = parseAny(q); } catch { new Notice("Could not read this SMILES"); return; }
+        const pattern = /^smarts:\s*(.+)$/i.exec(q)?.[1];
+        if (!pattern) try { query = { doc: parseAny(q), similar }; } catch { /* maybe a SMARTS pattern */ }
+        if (!query) try { query = { smarts: parseSmarts(pattern ?? q) }; } catch (e) { new Notice(pattern ? `SMARTS: ${e instanceof Error ? e.message : String(e)}` : "Could not read this SMILES"); return; }
       }
-      if (!qd.atoms.length) { new Notice("The query has no atoms"); return; }
-      this.vs = { q: inp.value.trim(), hits: null, busy: true, doc: qd };
+      const qd = "doc" in query ? query.doc : undefined;
+      if (qd && !qd.atoms.length) { new Notice("The query has no atoms"); return; }
+      this.vs = { q, hits: null, busy: true, doc: qd, similar: similar && !!qd };
       show();
-      try { this.vs.hits = await searchVault(this.app, qd); } catch (e) { logError("vault search failed", e); this.vs.hits = []; new Notice("Search failed — see Report a problem"); }
+      try { this.vs.hits = await searchVault(this.app, query); } catch (e) { logError("vault search failed", e); this.vs.hits = []; new Notice("Search failed — see Report a problem"); }
       this.vs.busy = false;
       if (out.isConnected) show();
     };
@@ -1269,7 +1277,7 @@ export function listCompounds(plugin: ChemEditPlugin): PickedCompound[] {
       const m = MOD.get(id)!;
       const folder = (plugin.settings.labFolders?.[id] ?? m.folder).replace(/\/$/, "");
       for (const f of plugin.app.vault.getMarkdownFiles()) {
-        const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter as Fm | undefined;
+        const fm = plugin.app.metadataCache.getFileCache(f)?.frontmatter;
         if (!fm || !(f.path.startsWith(folder + "/") || hasTag(fm, m.tags))) continue;
         const mw = Number(fm.mw);
         out.push({ name: str(fm.name) || f.basename, smiles: str(fm.smiles), src: id === "compounds" ? "Library" : "Inventory", extra: [fm.cas ? "CAS " + str(fm.cas) : "", str(fm.location), str(fm.amount), id === "inventory" && ["Empty", "Low"].includes(str(fm.status)) ? str(fm.status).toLowerCase() : ""].filter(Boolean).join(" · "), cas: str(fm.cas) || undefined, lot: str(fm.lot) || undefined, mw: isFinite(mw) && mw > 0 ? mw : undefined });
@@ -1320,7 +1328,7 @@ async function importCsv(plugin: ChemEditPlugin, m: ModuleDef, folder: string, t
   const dir = normalizePath(folder);
   if (!app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir).catch(() => {});
   const existing = new Set<string>();
-  for (const f of app.vault.getMarkdownFiles()) { const fm = app.metadataCache.getFileCache(f)?.frontmatter as Fm | undefined; if (fm?.barcode) existing.add(str(fm.barcode)); }
+  for (const f of app.vault.getMarkdownFiles()) { const fm = app.metadataCache.getFileCache(f)?.frontmatter; if (fm?.barcode) existing.add(str(fm.barcode)); }
   const get = (r: string[], i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
   let created = 0, skipped = 0;
   for (const r of rows.slice(1)) {
